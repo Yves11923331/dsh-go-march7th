@@ -39,8 +39,20 @@ bash 安装.sh
 | 三月七小助手（git clone） | ~160MB | 看 GitHub | 没有可靠镜像，慢就慢慢下 |
 
 ```bash
-bash 安装.sh --cn      # pip 走清华 + 浏览器走 npmmirror
+bash 安装.sh --测速     # 先给每个源测速，自动挑最快的（十几秒）
+bash 安装.sh --cn       # 不想测速就固定走国内镜像（pip 清华 + 浏览器 npmmirror）
 ```
+
+`--测速` 会测这几个来源，**谁快用谁**，结果写进 `运行时/.源.json`：
+
+| 类别 | 候选 |
+|---|---|
+| chromium / chromedriver | googleapis（官方）、registry.npmmirror.com、cdn.npmmirror.com |
+| pip | pypi.org、清华、阿里、中科大 |
+| apt | ports.ubuntu.com、清华、阿里（**只给建议，不自动改系统源**） |
+
+实测会差很多：同一台机器上，chromium 在 googleapis 上 0.13MB/s、cdn.npmmirror 上 0.65MB/s；
+pip 却反过来是 pypi.org 最快（0.77 对 0.17）。**不同网络不一样，所以要测，不能写死。**
 
 下载时会打印进度和速率（`64/198MB 0.8MB/s`），**速率不为 0 就是在下**，别中断——
 中途换源会从头再来。断了直接重跑，已下完的文件不会重下。
@@ -82,6 +94,7 @@ python3 运行时/跑任务.py 日常                  # 第一次会停在扫�
 | `[缺失] chromium binary` | 浏览器没下完 | 重跑 `bash 安装.sh`，下过的不再下 |
 | `[缺失] 系统库` | 缺 X11/字体运行库 | 脚本会自动 `apt-get`；失败就照缺口自己装 |
 | `[缺失] m7a 后端` | `control_backend` 不是 cloud | 手改 `~/March7thAssistant/userdata/config.yaml` |
+| `全部源都慢` | 网络出口限制 | `bash 安装.sh --测速` 挑最快的；或自己用 `CHROMIUM_URL` / `M7A_REPO` 指定内网镜像 |
 | `venv 建失败` | 缺 `python3-venv` / `python3.12-venv`（Debian 把 ensurepip 拆出去了） | `apt-get install -y python3-venv python3.12-venv` 后重跑 |
 | `pip 装不上` | 网络/镜像 | 加 `--mirror` 重跑 |
 

@@ -14,6 +14,7 @@ cd "$(dirname "$0")" || exit 1
 DRYRUN=0
 SYSPY=0
 CN=0
+SPEED=0
 MIRROR=""
 VENV="${DSH_VENV:-$HOME/.venv-dsh-march7th}"
 
@@ -23,6 +24,7 @@ while [ $# -gt 0 ]; do
     --系统|--sys)     SYSPY=1 ;;
     --mirror|--镜像)  MIRROR="${2:-}"; shift ;;
     --cn|--中国)      CN=1 ;;
+    --测速|--speed)   SPEED=1 ;;
     --venv)           VENV="${2:-}"; shift ;;
     -h|--help)        sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "未知参数：$1（-h 看用法）"; exit 2 ;;
@@ -70,7 +72,15 @@ else
 fi
 
 # ── 2. venv ─────────────────────────────────────────────────
-step "2/6 Python 环境"
+step "2/6 Python 环境（先选个最快的源）"
+if [ "$SPEED" = 1 ]; then
+  run python3 运行时/测速.py --快 --挑选 || say "（测速失败，用默认源）"
+fi
+# 测速结果里有 pip 源就用它（--mirror 优先）
+if [ -z "$MIRROR" ] && [ -f 运行时/.源.json ]; then
+  MIRROR="$(python3 -c 'import json;print(json.load(open("运行时/.源.json")).get("pip",""))' 2>/dev/null)"
+  [ -n "$MIRROR" ] && say "用测速选出的 pip 源：$MIRROR"
+fi
 if [ "$SYSPY" = 1 ]; then
   PY=python3
   say "用系统 Python（不建 venv）"

@@ -149,6 +149,26 @@ chromedriver: {工具目录 / drv}
     return p
 
 
+def 缓存源() -> dict:
+    """读 测速.py --挑选 写下的 运行时/.源.json（没有就空）。"""
+    p = Path(__file__).resolve().parent / ".源.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except Exception:
+        return {}
+
+
+def 选源地址(info_url: str, plat: str, cn: bool) -> str:
+    """优先级：环境变量 > 测速缓存 > --cn 镜像 > 清单默认。"""
+    缓存 = 缓存源().get("chromium")
+    if 缓存:
+        文件名 = info_url.rsplit("/", 1)[-1]
+        版本目录 = info_url.split("chrome-for-testing-public/", 1)[-1]
+        if 版本目录 != info_url:
+            return f"{缓存}/{版本目录}"
+    return 镜像化(info_url, cn)
+
+
 def 镜像化(url: str, cn: bool) -> str:
     """--cn：把 Google 的 chrome-for-testing 地址换成 npmmirror（国内快很多）。
 
@@ -331,7 +351,7 @@ def 修复(args, m, plat, rows):
         elif rid == "chromium binary":
             info = m["browser"]["chromium"]["platforms"][plat]
             z = TOOLS / f"chrome-{plat}.zip"
-            url = os.environ.get("CHROMIUM_URL") or 镜像化(info["url"], args.cn)
+            url = os.environ.get("CHROMIUM_URL") or 选源地址(info["url"], plat, args.cn)
             try:
                 下载(url, z)
                 解压(z, TOOLS)
