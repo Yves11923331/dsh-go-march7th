@@ -1,0 +1,71 @@
+# 安装（一页）
+
+> 这是**试验版**。只在作者的一台 Android 容器里跑通过；别的环境没验证过，
+> 出问题看最后两节。
+
+## 一条命令
+
+```bash
+git clone https://github.com/Yves11923331/dsh-march7th.git && cd dsh-march7th
+bash 安装.sh
+```
+
+装完它会打印「装好了」和接下来三步。大概要下载 1GB（chromium + 三月七 + Python 包），
+网络慢的话十几到几十分钟，**中途别关**。
+
+## 脚本会做什么
+
+| 步 | 做什么 | 失败时 |
+|---|---|---|
+| 0 | 检查 python ≥ 3.12 | 装 python3 |
+| 1 | 补 git / pip / venv / unzip | `apt-get install` |
+| 2 | 建 venv `~/.venv-dsh-march7th`，装 ruamel.yaml | 加 `--mirror` 换源 |
+| 3 | `体检.py --修复`：pip 依赖 / chromium / chromedriver / 三月七 / 云游戏后端 | 看「[修复]」哪一行红 |
+| 4 | 同上，自动下载浏览器（约 150MB） | 断网重跑，会续 |
+| 5 | 同上，clone 上游 + 生成 `本机路径.yaml` | 换目录见下 |
+| 6 | 再体检一次，全 OK 才算成功 | 见「装不上怎么办」 |
+
+幂等：已经装好的会跳过，重跑没事。
+
+## 常用参数
+
+```bash
+bash 安装.sh --dry-run          # 只打印会做什么，不动系统
+bash 安装.sh --mirror https://pypi.tuna.tsinghua.edu.cn/simple
+bash 安装.sh --系统              # 不用 venv，装到系统 Python（可能撞 PEP 668）
+bash 安装.sh --venv ~/别的目录    # 换个 venv 位置
+```
+
+## 装完三步
+
+```bash
+source ~/.venv-dsh-march7th/bin/activate     # 每次新终端都要来一次
+python3 运行时/跑任务.py --列表
+python3 运行时/跑任务.py 日常                  # 第一次会停在扫码，见 README「跑第一个任务」
+```
+
+> 之后所有 `python3 运行时/…` 都在**同一个 venv** 里跑，否则会找不到依赖。
+
+## 装不上怎么办
+
+先看最后那行是哪个状态：
+
+| 看到 | 意思 | 怎么办 |
+|---|---|---|
+| `[缺失] chromium binary` | 浏览器没下完 | 重跑 `bash 安装.sh`，下过的不再下 |
+| `[缺失] 系统库` | 缺 X11/字体运行库 | 脚本会自动 `apt-get`；失败就照缺口自己装 |
+| `[缺失] m7a 后端` | `control_backend` 不是 cloud | 手改 `~/March7thAssistant/userdata/config.yaml` |
+| `venv 建失败` | 缺 python3-venv | `apt-get install python3-venv` |
+| `pip 装不上` | 网络/镜像 | 加 `--mirror` 重跑 |
+
+路径不对（比如浏览器装在别处）：改 `运行时/本机路径.yaml` 五条路径，再跑
+`python3 运行时/体检.py`。只有这个文件需要你手动维护。
+
+## 手动装（脚本坏了的时候）
+
+照着 [README.md](README.md) 的「0. 基础工具 ~ 6. 体检」六步做，内容一样，只是手打。
+再不行就用体检当探针，它会把缺的每一项和该装的命令都打印出来：
+
+```bash
+python3 运行时/体检.py
+```
