@@ -1,0 +1,113 @@
+# 运行时依赖清单（声明式）
+#
+# 这不是安装脚本，是"要什么"的清单。检查/安装/验证的规则写在 AGENTS.md。
+# 每项只声明：id、版本、检测方式、安装来源、验证方式、平台条件。
+# 换机器、换架构时改这里，不改代码。
+
+meta:
+  name: dsh-march7th
+  upstream: https://github.com/moesnow/March7thAssistant
+  note: 本清单描述"目标状态"，安装动作由执行者（人或 AI）按 AGENTS.md 完成。
+
+python:
+  min: "3.12"
+  check: python3 -c "import sys; assert sys.version_info >= (3,12)"
+
+packages:
+  # 对应 March7thAssistant 的 docker 依赖组；GUI/Windows 专属包不装
+  pip:
+    - ruamel.yaml==0.19.1
+    - playsound3==3.3.1
+    - psutil==7.2.2
+    - "requests[socks]==2.34.2"
+    - charset_normalizer==3.4.7
+    - Pillow==13.0.0
+    - numpy==2.4.6
+    - opencv-python==4.13.0.92
+    - PySocks==1.7.1
+    - PyPAC==0.18.3
+    - matrix-nio==0.25.2
+    - "python-socks[asyncio]==2.8.1"
+    - selenium==4.44.0
+    - websocket-client==1.9.0
+    - rapidocr==3.8.1
+    - onnxruntime==1.26.0
+    - polib==1.2.0          # tools.i18n compile 需要
+  check: python3 -c "import {module}"
+  install: pip3 install {spec}
+  # {module} 用包名映射，见 运行时/体检.py
+
+browser:
+  # Chrome for Testing：官方有 linux-arm64 构建
+  chromium:
+    version: "159.0.8154.6"
+    check: "{path}/chrome --version"
+    verify: "启动空页面并返回标题"
+    platforms:
+      linux-arm64:
+        url: https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux-arm64/chrome-linux-arm64.zip
+        exe: chrome-linux-arm64/chrome
+      linux64:
+        url: https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-linux64.zip
+        exe: chrome-linux64/chrome
+      mac-arm64:
+        url: https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/mac-arm64/chrome-mac-arm64.zip
+        exe: chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing
+  chromedriver:
+    version: "159.0.8154.0"
+    check: "{path}/chromedriver --version"
+    verify: "--version 输出与 chromium 主版本一致"
+    platforms:
+      linux-arm64:
+        url: https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.0/linux-arm64/chromedriver-linux-arm64.zip
+        exe: chromedriver-linux-arm64/chromedriver
+      linux64:
+        url: https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.0/linux64/chromedriver-linux64.zip
+        exe: chromedriver-linux64/chromedriver
+      mac-arm64:
+        url: https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.0/mac-arm64/chromedriver-mac-arm64.zip
+        exe: chromedriver-mac-arm64/chromedriver
+
+system_libs:
+  # 仅 Linux 需要；检测用 ldconfig，缺失时按发行版包名安装
+  # 这份列表是**无窗口 chromium**真正要的；libgl / X11 那一套只有开 GPU 或
+  # 有窗口模式才需要，本项目的容器模式用不上，故意不列（列了会天天报假缺失）。
+  check: "ldconfig -p | grep -q {lib}"
+  libs: [libnss3.so, libnspr4.so, libgbm.so.1, libasound.so.2, libdrm.so.2,
+         libcups.so.2, libpango-1.0.so.0, libcairo.so.2, libxkbcommon.so.0]
+  linux-debian:
+    packages: [libgl1, libnss3, libnspr4, libatk1.0-0, libatk-bridge2.0-0, libgbm1,
+               libasound2, libxkbcommon0, libxcomposite1, libxdamage1, libxrandr2,
+               libdrm2, libcups2, libpango-1.0-0, libcairo2, fonts-liberation]
+    install: "apt-get update && apt-get install -y --no-install-recommends {packages}"
+
+upstream:
+  repo: https://github.com/moesnow/March7thAssistant
+  # 记录已验证的提交，便于复现；不锁定则用 main
+  ref: main
+  check: "test -f {dir}/main.py"
+  install: "git clone --depth 1 {repo} {dir}"
+
+runtime_defaults:
+  # 冷启动注入：页面加载前写入 localStorage，解决语言/画质每次重置
+  local_storage:
+    clgm_web_app_settings_hkrpg_cn:
+      gameLang: zh-CN
+      videoMode: 0
+      videoModeSmoothFirstToggleConfirmed: true
+    clgm_web_app_client_store_config_hkrpg_cn:
+      speedLimitGearId: "0"   # 0 超清 / 1 高清 / 2 标清 / 3 低清
+      showGameStatBar: false
+      volume: 1
+  browser_flags:
+    # 省内存/省 CPU 的启动参数；--headless=new 由运行模式决定
+    - --no-sandbox
+    - --disable-dev-shm-usage
+    - --disable-gpu
+    - --mute-audio
+    - --disable-extensions
+    - --disable-background-networking
+    - --disable-sync
+    - --no-first-run
+    - --js-flags=--max-old-space-size=256
+    - --lang=zh-CN

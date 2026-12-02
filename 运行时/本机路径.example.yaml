@@ -1,0 +1,12 @@
+# 复制成 本机路径.yaml 再改：
+#     cp 运行时/本机路径.example.yaml 运行时/本机路径.yaml
+# 真实的那份不要提交（已在 .gitignore）。下面全是占位符，换成你机器上的实际位置。
+
+chromium: /path/to/chrome-linux-arm64/chrome
+chromedriver: /path/to/chromedriver-linux-arm64/chromedriver
+浏览器profile: /path/to/March7thAssistant/userdata/browser/Chrome
+登录态备份: /path/to/dsh-march7th/.session-backup
+三月七目录: /path/to/March7thAssistant
+
+# 截图/日志体积上限（MB），超过就从最旧的开始删
+截图上限MB: 50

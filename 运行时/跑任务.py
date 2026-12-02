@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""一条命令跑完：清理 → 预热(注入中文/画质 + 恢复登录态) → 交给三月七小助手 → 收割。
+
+安全纪律（都是被审查出来的坑，别删）：
+  1. **单实例**：flock 文件锁 + 检测已有浏览器/9222 占用，绝不双开抢同一个 profile
+  2. **拦截跑不了的任务**：模拟宇宙/锄大地要窗口、差分/不可知域没解锁，CLI 也拦
+  3. **总超时 + 进程组收割**：卡住不会一直烧云游戏时长
+
+用法:
+    python3 运行时/跑任务.py 3             # 按序号
+    python3 运行时/跑任务.py 清体力         # 按名字
+    python3 运行时/跑任务.py --列表
+    python3 运行时/跑任务.py 3 --超时 60     # 分钟，默认 120
+"""
+import argparse
+import fcntl
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import 任务表 as 表  # noqa: E402
+
+CONF = HERE / "本机路径.yaml"
+LOG_DIR = HERE / "日志"
+LOCK = HERE / ".运行锁"
+BROWSER_TAG = "--march-7th-assistant-sr-cloud-game"
+DEBUG_PORT = 9222
+必需键 = ("chromium", "chromedriver", "浏览器profile", "登录态备份", "三月七目录")
+
+
+子进程 = {}          # 正在跑的 m7a，收到信号时整组收
+
+
+def _装信号处理():
+    def _on_term(signum, frame):
+        print("\n[收到终止信号] 正在收尾（关 m7a → 关浏览器）…", flush=True)
+        p = 子进程.get("m7a")
+        if p and p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except OSError:
+                pass
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, _on_term)
+        except (ValueError, OSError):
+            pass
+
+
+class 启动失败(Exception):
+    """用户能看懂的失败，不带堆栈。"""
+
+
+def load_conf():
+    if not CONF.exists():
+        例子 = HERE / "本机路径.example.yaml"
+        raise 启动失败(
+            f"缺少配置文件 {CONF.name}。\n"
+            f"先复制一份：cp {例子} {CONF}\n然后按本机实际路径改。")
+    conf = {}
+    for line in CONF.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        conf[k.strip()] = v.split("#")[0].strip()
+    缺 = [k for k in 必需键 if not conf.get(k)]
+    if 缺:
+        raise 启动失败(f"{CONF.name} 里缺少：{', '.join(缺)}（对着 example 补上）")
+    return conf
+
+
+def 拿锁():
+    """进程级文件锁。拿不到说明已经有一个在跑。"""
+    f = open(LOCK, "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        raise 启动失败("已经有一个任务在跑了（同一账号同时只能一个云会话，否则报 -1034）。\n"
+                       f"要是确定没在跑，删掉锁文件：{LOCK}")
+    f.write(str(os.getpid()))
+    f.flush()
+    return f
+
+
+def 端口空闲(port):
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def 带标签的浏览器():
+    """找小助手/我们启动的 chrome（靠命令行里的 TAG）。"""
+    hits = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ")
+        except OSError:
+            continue
+        if BROWSER_TAG.encode() in cmd:
+            hits.append(pid)
+    return hits
+
+
+def 检查残留():
+    hits = 带标签的浏览器()
+    if hits:
+        raise 启动失败("还有一个浏览器开着（云游戏会话没释放）。\n"
+                       "先把上一个关掉再来，别强杀（会丢登录态）：\n"
+                       "  kill -TERM %s" % " ".join(hits))
+    if not 端口空闲(DEBUG_PORT):
+        raise 启动失败(f"调试端口 {DEBUG_PORT} 被别的程序占着，浏览器起不来。\n"
+                       f"查是谁：ss -ltnp | grep {DEBUG_PORT}")
+
+
+def 清理旧文件(max_mb):
+    print(f"== 清理旧截图/日志（上限 {max_mb}MB）==", flush=True)
+    subprocess.run([sys.executable, str(HERE / "清理.py"), "--max-mb", str(max_mb)], check=False)
+
+
+def 页面状态():
+    """返回 (大厅, 登录页, 排队, 待同意, 有协议文本)；端口不通全 False。
+
+    「待同意」= 屏幕上有一个可见的「同意/我同意/接受」按钮。
+    这类按钮**不许自动点**：用户协议、隐私政策、实名、支付这些意思表示
+    只能由用户本人作出，AI 代点等于替人签约。检测到就停下来等人。
+    """
+    try:
+        import json as _json
+        import websocket
+        tabs = _json.load(urllib.request.urlopen(
+            f"http://127.0.0.1:{DEBUG_PORT}/json", timeout=3))
+        pages = [t for t in tabs if t.get("type") == "page"]
+        if not pages:
+            return False, False, False
+        ws = websocket.create_connection(pages[0]["webSocketDebuggerUrl"], timeout=5,
+                                         suppress_origin=True)
+        try:
+            ws.send(_json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {
+                "expression":
+                    "(()=>{const t=document.body?document.body.innerText:'';"
+                    "const lf=document.querySelector('#mihoyo-login-platform-iframe');"
+                    # 登录框要看「可见」才算，登录后 iframe 可能还留在 DOM 里
+                    "const lv=!!(lf&&lf.getClientRects().length);"
+                    "const bs=document.querySelectorAll('button,a,[role=\"button\"],span');"
+                    "let ag=false;"
+                    "for(const e of bs){const s=(e.innerText||'').trim();"
+                    "if(/^(我同意|同意|同意并继续|同意并接受|接受|我已知晓)$/.test(s)"
+                    "&&e.getClientRects().length){ag=true;break;}}"
+                    "return {lobby:/进入游戏/.test(t),login:lv,"
+                    "queue:/排队|预计等待/.test(t),consent:ag,"
+                    "terms:/用户协议|隐私政策|服务条款|个人信息保护/.test(t)}})()",
+                "returnByValue": True}}))
+            while True:
+                msg = _json.loads(ws.recv())
+                if msg.get("id") == 1:
+                    v = msg.get("result", {}).get("result", {}).get("value") or {}
+                    return (bool(v.get("lobby")), bool(v.get("login")),
+                            bool(v.get("queue")), bool(v.get("consent")),
+                            bool(v.get("terms")))
+        finally:
+            ws.close()
+    except Exception:
+        return False, False, False, False, False
+
+
+需要扫码 = object()   # 哨兵：登录失效要保留浏览器，不能一关了之
+需要同意 = object()   # 哨兵：出现协议/同意按钮，必须由用户本人点
+
+
+def 等就绪(warm, timeout=600):
+    """等云游戏大厅。排队是正常状态，等；只有预热挂了或登录失效才提前失败。
+
+    默认 10 分钟——云游戏排队经常 1~5 分钟，以前只等 2 分钟会让「排队中」
+    被判成失败，还把浏览器关了，等于每试一次丢一次队列。
+    """
+    end = time.time() + timeout
+    排队过 = False
+    while time.time() < end:
+        if warm.poll() is not None:
+            raise 启动失败(f"预热进程退出了（退出码 {warm.returncode}），看上面的日志。")
+        lobby, login, queue, consent, terms = 页面状态()
+        if lobby:            # 先看大厅：登录框可能只是留在 DOM 里
+            return
+        if login:            # 登录页上的「同意并登录」属于登录流程，交给扫码那一支
+            return 需要扫码
+        if consent:          # 独立的协议弹窗/勾选框：不代点
+            return 需要同意
+        if queue and not 排队过:
+            排队过 = True
+            print("== 正在排队，等它（最多 10 分钟）==", flush=True)
+        time.sleep(3)
+    raise 启动失败(f"云游戏大厅 {timeout // 60} 分钟没出来（排队太久或网络异常），看日志。")
+
+
+def main():
+    ap = argparse.ArgumentParser(add_help=True)
+    ap.add_argument("任务", nargs="?", default="", help="序号 / 中文名 / task id")
+    ap.add_argument("--列表", action="store_true", help="列出可跑的任务")
+    ap.add_argument("--超时", type=int, default=120, help="任务总超时（分钟），默认 120")
+    ap.add_argument("--不关浏览器", action="store_true",
+                    help="跑完留着浏览器方便人工接手（下次跑任务前要先关掉它）")
+    ap.add_argument("--画质", default="0", choices=["0", "1", "2", "3"])
+    args = ap.parse_args()
+
+    if getattr(args, "列表") and args.任务:
+        raise 启动失败("--列表 和任务名不能一起用：要列表就别给任务。")
+    if getattr(args, "列表") or not args.任务:
+        print("可跑的任务（序号｜名字｜说明）：")
+        print(表.列表文本())
+        if not args.任务:
+            print("\n用法：python3 运行时/跑任务.py 3")
+        return 0
+
+    定位 = 表.定位(args.任务)
+    if not 定位:
+        建议 = 表.相近(args.任务)
+        hint = f"\n你是不是想跑：{'、'.join(建议)}" if 建议 else ""
+        raise 启动失败(f"没有「{args.任务}」这个任务。{hint}\n用 --列表 看全部。")
+    名, tid, 锁 = 定位
+    if 锁:
+        raise 启动失败(f"「{名}」现在跑不了：{锁}\n换个任务吧，用 --列表 看能跑的。")
+
+    条目 = 表.按名.get(名) or {}
+    需要显示 = 条目.get("显示") == "xvfb"
+
+    _装信号处理()
+    conf = load_conf()
+    保留浏览器 = args.不关浏览器
+    留浏览器 = "按你的要求"
+    锁文件 = 拿锁()
+    try:
+        检查残留()
+        显示进程 = None
+        if 需要显示:
+            显示进程 = 确保虚拟显示()
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        日志 = LOG_DIR / f"{time.strftime('%m%d-%H%M')}-{tid}.log"
+
+        with open(日志, "w", encoding="utf-8") as fh:  # 预热 + m7a 写同一份日志
+            def 说(msg):
+                """自己的检查点也写进任务日志，控制台只读一份就够。"""
+                fh.write(msg + "\n")
+                fh.flush()
+                print(msg, flush=True)
+            清理旧文件(float(conf.get("截图上限MB", 50)))
+            fh.flush()
+            说("== 预热：注入中文/画质 + 恢复登录态 + 打开云游戏 ==")
+            预热 = subprocess.Popen(
+                [sys.executable, str(HERE / "预热.py"),
+                 "--chromium", conf["chromium"], "--driver", conf["chromedriver"],
+                 "--profile", conf["浏览器profile"], "--backup", conf["登录态备份"],
+                 "--quality", args.画质, "--hold"],
+                stdout=fh, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+                env=dict(os.environ, **({"DISPLAY": DISPLAY} if 需要显示 else {})))
+            try:
+                状态 = 等就绪(预热)
+                if 状态 is 需要同意:
+                    # 「同意」这类按钮不许自动点：用户协议/隐私政策/实名/支付是用户本人的
+                    # 意思表示，AI 代点等于替人签约。停在等人，浏览器也不关。
+                    保留浏览器 = True
+                    留浏览器 = "协议还没人同意"
+                    for 行 in ("== 需要你本人确认协议（我不会代点）==",
+                             "屏幕上有「同意 / 我同意 / 接受」这类按钮，或者协议、隐私政策需要确认。",
+                             "这类同意只能由你本人作出，我不会替你勾选或点击。",
+                             "",
+                             "先看清楚是什么条款（条款名/链接会写在下一行的截图里）：",
+                             "  python3 探针/cdp.py shot 探针/截图/协议.png",
+                             "  控制台「画面」页也能看：python3 运行时/控制台.py",
+                             "",
+                             "看完你自己决定：",
+                             "  · 接受 → 在对话里明确说「我同意」，我才会点那一下，并把你的原话记进日志",
+                             "  · 不接受 → 直接说「不跑」，我把浏览器关掉，什么都不会点",
+                             "  · 只想自己点 → 在有窗口的环境里跑 `python3 运行时/预热.py --no-headless --hold`"):
+                        说(行)
+                    说(f"日志: {日志}")
+                    return 5
+                if 状态 is 需要扫码:
+                    # 登录态失效：这一支**绝不能**关浏览器，不然用户没机会扫码，
+                    # 等于每试一次白排一次队（之前就是这么丢队列的）。
+                    保留浏览器 = True
+                    留浏览器 = "扫码还没完成"
+                    for 行 in ("== 登录态失效：需要扫码 ==",
+                             "浏览器留着不关。扫码步骤：",
+                             "  1) 另开一个终端跑：python3 运行时/控制台.py",
+                             "  2) 手机浏览器打开 http://127.0.0.1:8099/ ，切到「画面」",
+                             "  3) 用游戏/米游社 App 扫码（扫码没人机验证，比短信稳）",
+                             "  4) 登进去后**正常**关掉浏览器（别 kill -9），再重跑任务"):
+                        说(行)
+                    说(f"日志: {日志}")
+                    return 4
+                说("== 大厅已就绪，交给三月七小助手 ==")
+                # PYTHONUNBUFFERED：不然 m7a 的日志会被块缓冲，界面上看着像卡死
+                env = dict(os.environ, MARCH7TH_DOCKER_STARTED="true",
+                           PYTHONUNBUFFERED="1",
+                           MARCH7TH_BROWSER_PATH=conf["chromium"],
+                           MARCH7TH_DRIVER_PATH=conf["chromedriver"],
+                           **({"DISPLAY": DISPLAY} if 需要显示 else {}))
+                命令 = [sys.executable, str(Path(conf["三月七目录"]) / "main.py"), tid]
+                说(f"== 开始「{名}」({tid})，超时 {args.超时} 分钟 ==")
+                p = subprocess.Popen(命令, cwd=conf["三月七目录"], env=env,
+                                     stdout=fh, stderr=subprocess.STDOUT,
+                                     start_new_session=True)
+                子进程["m7a"] = p
+                try:
+                    rc = p.wait(timeout=args.超时 * 60)
+                    结论 = "成功" if rc == 0 else f"失败（退出码 {rc}）"
+                    说(f"== 任务 {名} 结束：{结论} ==")
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGTERM)
+                    time.sleep(5)
+                    if p.poll() is None:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    说(f"== 任务 {名} 超过 {args.超时} 分钟，已强制停止 ==")
+                    rc = 124
+            finally:
+                收掉m7a()
+                if 显示进程 and not 保留浏览器:
+                    停止虚拟显示(显示进程)
+                if 保留浏览器:
+                    说(f"（{留浏览器}，浏览器没关；下次跑任务前先关掉它）")
+                else:
+                    停止预热(预热)
+                    说("== 浏览器已关闭 ==")
+            说(f"日志: {日志}")
+            return rc
+    finally:
+        try:
+            锁文件.close()  # 释放 flock
+        except Exception:
+            pass
+
+
+DISPLAY = ":99"
+
+
+def 虚拟显示在跑():
+    return os.path.exists("/tmp/.X11-unix/X99")
+
+
+def 确保虚拟显示():
+    """窗口类任务（锄大地/模拟宇宙）需要 X11；容器里没有就起一个 Xvfb。"""
+    if 虚拟显示在跑():
+        print(f"复用已有的虚拟显示 {DISPLAY}", flush=True)
+        return None
+    if not any(os.access(f"/usr/bin/{n}", os.X_OK) for n in ("Xvfb",)):
+        raise 启动失败("这个任务要有窗口模式，但系统里没有 Xvfb。\n"
+                       "装一下：apt-get install -y xvfb")
+    p = subprocess.Popen(["Xvfb", DISPLAY, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    for _ in range(40):
+        if 虚拟显示在跑():
+            print(f"已启动虚拟显示 {DISPLAY}", flush=True)
+            return p
+        if p.poll() is not None:
+            raise 启动失败("Xvfb 启动失败，看看是不是端口/权限问题")
+        time.sleep(0.25)
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    raise 启动失败("Xvfb 起了但没就绪")
+
+
+def 停止虚拟显示(p):
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except OSError:
+        pass
+
+
+def 收掉m7a():
+    """m7a 还活着就整组 SIGTERM，给 30 秒自己退（别硬杀，会丢 cookie）。"""
+    p = 子进程.get("m7a")
+    if not p or p.poll() is not None:
+        return
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except OSError:
+        return
+    for _ in range(60):
+        if p.poll() is not None:
+            return
+        time.sleep(0.5)
+    print("警告：小助手 30 秒没退出，硬杀可能丢登录态", flush=True)
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def 礼貌结束(p, 原因):
+    """先 SIGTERM 整组，等 30 秒；还不退才硬杀（并明确警告）。"""
+    print(f"== {原因}，正在停止 ==", flush=True)
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except OSError:
+        return
+    for _ in range(60):
+        if p.poll() is not None:
+            return
+        time.sleep(0.5)
+    print("警告：30 秒没退，硬杀（登录态可能丢，下次要重新扫码）", flush=True)
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def 停止预热(预热):
+    """SIGTERM 让它自己 d.quit() 落盘 cookie；不退再 kill 进程组。"""
+    if 预热.poll() is not None:
+        return
+    try:
+        预热.terminate()          # SIGTERM，让它自己 d.quit() 落盘 cookie
+        预热.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        礼貌结束(预热, "预热进程没响应")
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except 启动失败 as e:
+        print(f"\n[没跑起来] {e}", file=sys.stderr)
+        raise SystemExit(3)
+    except KeyboardInterrupt:
+        print("\n已中断", file=sys.stderr)
+        raise SystemExit(130)
