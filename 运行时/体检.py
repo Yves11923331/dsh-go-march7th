@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HOME = Path.home()
 TOOLS = HOME / "tools"
 M7A = HOME / "March7thAssistant"
+NPMMIRROR = "https://registry.npmmirror.com/-/binary/chrome-for-testing"
 
 MODULE_ALIASES = {
     "opencv-python": "cv2",
@@ -148,10 +149,25 @@ chromedriver: {工具目录 / drv}
     return p
 
 
+def 镜像化(url: str, cn: bool) -> str:
+    """--cn：把 Google 的 chrome-for-testing 地址换成 npmmirror（国内快很多）。
+
+    npmmirror 的目录结构和官方一致，只换前缀，文件名和版本都不动。
+    """
+    if not cn:
+        return url
+    tail = url.split("chrome-for-testing-public/", 1)
+    if len(tail) == 2:
+        return f"{NPMMIRROR}/{tail[1]}"
+    return url
+
+
 def 下载(url, dest: Path):
     dest.parent.mkdir(parents=True, exist_ok=True)
     print(f"[修复] 下载 {dest.name} …", flush=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
+    import time as _time
+    开始 = 上次 = _time.time()
     with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
         总 = int(r.headers.get("Content-Length") or 0)
         已 = 0
@@ -161,8 +177,11 @@ def 下载(url, dest: Path):
                 break
             f.write(buf)
             已 += len(buf)
-            if 总 and 已 % (32 << 20) < (1 << 20):
-                print(f"  {已 / 1048576:.0f}/{总 / 1048576:.0f}MB", flush=True)
+            if 总 and 已 % (16 << 20) < (1 << 20):
+                现在 = _time.time()
+                速率 = (已 / 1048576) / max(现在 - 开始, 0.001)
+                print(f"  {已 / 1048576:.0f}/{总 / 1048576:.0f}MB  {速率:.1f}MB/s", flush=True)
+                上次 = 现在
     tmp.rename(dest)
     print(f"[修复] 下载完成 {dest}（{dest.stat().st_size / 1048576:.0f}MB）")
 
@@ -312,8 +331,9 @@ def 修复(args, m, plat, rows):
         elif rid == "chromium binary":
             info = m["browser"]["chromium"]["platforms"][plat]
             z = TOOLS / f"chrome-{plat}.zip"
+            url = os.environ.get("CHROMIUM_URL") or 镜像化(info["url"], args.cn)
             try:
-                下载(info["url"], z)
+                下载(url, z)
                 解压(z, TOOLS)
                 run(["chmod", "+x", str(TOOLS / info["exe"])])
             except Exception as e:
@@ -321,15 +341,16 @@ def 修复(args, m, plat, rows):
         elif rid == "chromedriver binary":
             info = m["browser"]["chromedriver"]["platforms"][plat]
             z = TOOLS / f"chromedriver-{plat}.zip"
+            url = os.environ.get("CHROMEDRIVER_URL") or 镜像化(info["url"], args.cn)
             try:
-                下载(info["url"], z)
+                下载(url, z)
                 解压(z, TOOLS)
                 run(["chmod", "+x", str(TOOLS / info["exe"])])
             except Exception as e:
                 print(f"[修复] chromedriver 下载失败：{type(e).__name__}: {e}")
         elif rid == "March7thAssistant":
             up = m.get("upstream", {})
-            克隆上游(up.get("repo"), Path(args.upstream_dir))
+            克隆上游(os.environ.get("M7A_REPO") or up.get("repo"), Path(args.upstream_dir))
         elif rid == "m7a 后端":
             改后端(Path(args.upstream_dir))
 
@@ -341,6 +362,8 @@ def main():
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--修复", "--fix", dest="修复", action="store_true",
                     help="缺什么装什么，装完再体检一次")
+    ap.add_argument("--cn", action="store_true",
+                    help="浏览器改走 npmmirror 镜像（国内快很多）")
     ap.add_argument("--chromium", default=conf.get("chromium", "") or str(
         TOOLS / ("chrome-linux-arm64/chrome" if detect_platform_key() == "linux-arm64" else "chrome-linux64/chrome")),
         help="默认取 本机路径.yaml 的 chromium")

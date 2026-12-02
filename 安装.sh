@@ -4,6 +4,7 @@
 #   bash 安装.sh                  # 正常装
 #   bash 安装.sh --dry-run        # 只打印会做什么，不动系统
 #   bash 安装.sh --系统 Python     # 不用 venv，直接装到系统 Python（有 PEP 668 风险）
+#   bash 安装.sh --cn             # 国内加速：pip 走清华、浏览器走 npmmirror
 #   bash 安装.sh --mirror https://pypi.tuna.tsinghua.edu.cn/simple
 #
 # 幂等：已经装好的步骤会跳过；装失败会明确说卡在哪一步，不会假装成功。
@@ -12,6 +13,7 @@ cd "$(dirname "$0")" || exit 1
 
 DRYRUN=0
 SYSPY=0
+CN=0
 MIRROR=""
 VENV="${DSH_VENV:-$HOME/.venv-dsh-march7th}"
 
@@ -20,6 +22,7 @@ while [ $# -gt 0 ]; do
     --dry-run|--干跑) DRYRUN=1 ;;
     --系统|--sys)     SYSPY=1 ;;
     --mirror|--镜像)  MIRROR="${2:-}"; shift ;;
+    --cn|--中国)      CN=1 ;;
     --venv)           VENV="${2:-}"; shift ;;
     -h|--help)        sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "未知参数：$1（-h 看用法）"; exit 2 ;;
@@ -45,15 +48,23 @@ say "python3 $(python3 -c 'import sys;print(".".join(map(str,sys.version_info[:3
 
 # ── 1. 基础工具 ──────────────────────────────────────────────
 step "1/6 基础工具（git / pip / venv / unzip）"
+PYVER="$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null)"
 MISSING=()
 has git || MISSING+=(git)
 has unzip || MISSING+=(unzip)
 python3 -c "import venv" 2>/dev/null || MISSING+=(python3-venv)
-python3 -c "import ensurepip" 2>/dev/null || MISSING+=(python3-pip)
+# 关键：有 venv 模块不代表能建环境——Debian/Ubuntu 把 ensurepip 拆在 python3.X-venv 里
+if ! python3 -c "import ensurepip" >/dev/null 2>&1; then
+  MISSING+=(python3-venv)
+  [ -n "$PYVER" ] && MISSING+=("python3.${PYVER}-venv")
+fi
 if [ ${#MISSING[@]} -gt 0 ]; then
   say "需要安装：${MISSING[*]}"
   run apt-get update
-  run apt-get install -y "${MISSING[@]}"
+  # 版本号包名不一定存在，允许失败，再逐个补
+  for pkg in "${MISSING[@]}"; do
+    run apt-get install -y "$pkg" || say "（$pkg 装不上，跳过）"
+  done
 else
   say "都已具备"
 fi
@@ -69,10 +80,28 @@ elif [ -x "$VENV/bin/python" ]; then
 else
   PY="$VENV/bin/python"
   say "新建 venv：$VENV"
-  run python3 -m venv "$VENV" || { say "venv 建失败，可试 --系统"; exit 1; }
+  run python3 -m venv "$VENV" || {
+    say "venv 建失败：多半缺 python3-venv / python3.${PYVER}-venv"
+    say "手动补：apt-get install -y python3-venv python3.${PYVER}-venv"
+    exit 1
+  }
+fi
+
+# venv 建出来也可能没有 pip（ensurepip 被拆包），这里先验一次
+if [ "$DRYRUN" = 0 ]; then
+  if ! "$VENV/bin/python" -m pip --version >/dev/null 2>&1; then
+    say "venv 里没有 pip，尝试修复"
+    run "$VENV/bin/python" -m ensurepip --upgrade || {
+      say "ensurepip 不可用：apt-get install -y python3-venv python3.${PYVER}-venv 后重跑"
+      exit 1
+    }
+  fi
 fi
 
 PIPARGS=()
+if [ -z "$MIRROR" ] && [ "$CN" = 1 ]; then
+  MIRROR="https://pypi.tuna.tsinghua.edu.cn/simple"
+fi
 [ -n "$MIRROR" ] && PIPARGS=(-i "$MIRROR")
 say "装基础包 ruamel.yaml"
 run "$PY" -m pip install -q "${PIPARGS[@]}" ruamel.yaml \
@@ -80,10 +109,12 @@ run "$PY" -m pip install -q "${PIPARGS[@]}" ruamel.yaml \
 
 # ── 3~5. 其余交给 体检 --修复 ────────────────────────────────
 step "3/6 依赖 / 浏览器 / 三月七（体检 --修复）"
+FIXARGS=()
+[ "$CN" = 1 ] && FIXARGS+=(--cn)
 if [ "$DRYRUN" = 1 ]; then
-  say "[干跑] $PY 运行时/体检.py --修复"
+  say "[干跑] $PY 运行时/体检.py --修复 ${FIXARGS[*]:-}"
 else
-  "$PY" 运行时/体检.py --修复
+  "$PY" 运行时/体检.py --修复 "${FIXARGS[@]}"
 fi
 
 # ── 6. 收尾体检 ─────────────────────────────────────────────

@@ -27,10 +27,37 @@ bash 安装.sh
 
 幂等：已经装好的会跳过，重跑没事。
 
+## 网络慢？先看数字再决定
+
+全程约 1GB，来源分三块。**境外源上 0.6~1 MB/s 是正常水平，不是脚本卡住**：
+
+| 来源 | 体积 | 典型速度 | 加速办法 |
+|---|---|---|---|
+| apt（ports.ubuntu.com） | ~140MB | 0.6 MB/s | 换国内源（省 1~2 分钟，不值当折腾） |
+| pip（含 onnxruntime/opencv） | ~400MB | 看源 | `--cn` 自动走清华 |
+| chromium + chromedriver | ~210MB | 0.6~1 MB/s | `--cn` 走 npmmirror，通常快好几倍 |
+| 三月七小助手（git clone） | ~160MB | 看 GitHub | 没有可靠镜像，慢就慢慢下 |
+
+```bash
+bash 安装.sh --cn      # pip 走清华 + 浏览器走 npmmirror
+```
+
+下载时会打印进度和速率（`64/198MB 0.8MB/s`），**速率不为 0 就是在下**，别中断——
+中途换源会从头再来。断了直接重跑，已下完的文件不会重下。
+
+要单独指定地址（比如公司内网镜像），用环境变量覆盖：
+
+```bash
+CHROMIUM_URL=https://你的镜像/chrome-linux-arm64.zip bash 安装.sh
+CHROMEDRIVER_URL=https://…/chromedriver-linux-arm64.zip
+M7A_REPO=https://你的镜像/March7thAssistant.git
+```
+
 ## 常用参数
 
 ```bash
 bash 安装.sh --dry-run          # 只打印会做什么，不动系统
+bash 安装.sh --cn               # 国内加速（pip 清华 + 浏览器 npmmirror）
 bash 安装.sh --mirror https://pypi.tuna.tsinghua.edu.cn/simple
 bash 安装.sh --系统              # 不用 venv，装到系统 Python（可能撞 PEP 668）
 bash 安装.sh --venv ~/别的目录    # 换个 venv 位置
@@ -55,7 +82,7 @@ python3 运行时/跑任务.py 日常                  # 第一次会停在扫�
 | `[缺失] chromium binary` | 浏览器没下完 | 重跑 `bash 安装.sh`，下过的不再下 |
 | `[缺失] 系统库` | 缺 X11/字体运行库 | 脚本会自动 `apt-get`；失败就照缺口自己装 |
 | `[缺失] m7a 后端` | `control_backend` 不是 cloud | 手改 `~/March7thAssistant/userdata/config.yaml` |
-| `venv 建失败` | 缺 python3-venv | `apt-get install python3-venv` |
+| `venv 建失败` | 缺 `python3-venv` / `python3.12-venv`（Debian 把 ensurepip 拆出去了） | `apt-get install -y python3-venv python3.12-venv` 后重跑 |
 | `pip 装不上` | 网络/镜像 | 加 `--mirror` 重跑 |
 
 路径不对（比如浏览器装在别处）：改 `运行时/本机路径.yaml` 五条路径，再跑
