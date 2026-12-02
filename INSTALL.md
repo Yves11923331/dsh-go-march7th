@@ -95,6 +95,7 @@ python3 运行时/跑任务.py 日常                  # 第一次会停在扫�
 | `[缺失] 系统库` | 缺 X11/字体运行库 | 脚本会自动 `apt-get`；失败就照缺口自己装 |
 | `[缺失] m7a 后端` | `control_backend` 不是 cloud | 手改 `~/March7thAssistant/userdata/config.yaml` |
 | `全部源都慢` | 网络出口限制 | `bash 安装.sh --测速` 挑最快的；或自己用 `CHROMIUM_URL` / `M7A_REPO` 指定内网镜像 |
+| `环境预检` 没过 | 容器没有 `/dev/shm`，Chrome 会 SIGTRAP | 让宿主挂 tmpfs 到 `/dev/shm` 或换环境；换浏览器版本没用 |
 | `venv 建失败` | 缺 `python3-venv` / `python3.12-venv`（Debian 把 ensurepip 拆出去了） | `apt-get install -y python3-venv python3.12-venv` 后重跑 |
 | `pip 装不上` | 网络/镜像 | 加 `--mirror` 重跑 |
 

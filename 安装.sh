@@ -3,6 +3,7 @@
 #
 #   bash 安装.sh                  # 正常装
 #   bash 安装.sh --dry-run        # 只打印会做什么，不动系统
+#   bash 安装.sh --忽略预检        # 环境预检没过也硬装（大概率白装）
 #   bash 安装.sh --系统 Python     # 不用 venv，直接装到系统 Python（有 PEP 668 风险）
 #   bash 安装.sh --cn             # 国内加速：pip 走清华、浏览器走 npmmirror
 #   bash 安装.sh --mirror https://pypi.tuna.tsinghua.edu.cn/simple
@@ -15,6 +16,7 @@ DRYRUN=0
 SYSPY=0
 CN=0
 SPEED=0
+PREFLIGHT=1
 MIRROR=""
 VENV="${DSH_VENV:-$HOME/.venv-dsh-march7th}"
 
@@ -25,6 +27,7 @@ while [ $# -gt 0 ]; do
     --mirror|--镜像)  MIRROR="${2:-}"; shift ;;
     --cn|--中国)      CN=1 ;;
     --测速|--speed)   SPEED=1 ;;
+    --忽略预检)       PREFLIGHT=0 ;;
     --venv)           VENV="${2:-}"; shift ;;
     -h|--help)        sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "未知参数：$1（-h 看用法）"; exit 2 ;;
@@ -38,7 +41,7 @@ run()  { if [ "$DRYRUN" = 1 ]; then say "[干跑] $*"; else "$@"; fi; }
 has()  { command -v "$1" >/dev/null 2>&1; }
 
 # ── 0. python ────────────────────────────────────────────────
-step "0/6 检查 python"
+step "0/7 检查 python"
 if ! has python3; then
   say "没有 python3，先装它"
   run apt-get update
@@ -48,8 +51,23 @@ run python3 -c 'import sys; assert sys.version_info >= (3,12), "需要 Python >=
   || { say "Python 版本不够（需要 >= 3.12）"; [ "$DRYRUN" = 1 ] || exit 1; }
 say "python3 $(python3 -c 'import sys;print(".".join(map(str,sys.version_info[:3])))' 2>/dev/null)"
 
-# ── 1. 基础工具 ──────────────────────────────────────────────
-step "1/6 基础工具（git / pip / venv / unzip）"
+# ── 1. 环境预检 ──────────────────────────────────────────────
+step "1/7 环境预检（这台机器能不能跑 Chrome）"
+if [ "$PREFLIGHT" = 1 ]; then
+  if [ "$DRYRUN" = 1 ]; then
+    say "[干跑] python3 运行时/环境预检.py"
+  elif ! python3 运行时/环境预检.py; then
+    say ""
+    say "预检没过：这台机器大概率跑不了 Chrome（原因见上）。"
+    say "继续装也可以，但跑任务会看到 SIGTRAP；确实要装就加 --忽略预检。"
+    exit 1
+  fi
+else
+  say "已按要求跳过"
+fi
+
+# ── 2. 基础工具 ──────────────────────────────────────────────
+step "2/7 基础工具（git / pip / venv / unzip）"
 PYVER="$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null)"
 MISSING=()
 has git || MISSING+=(git)
@@ -72,7 +90,7 @@ else
 fi
 
 # ── 2. venv ─────────────────────────────────────────────────
-step "2/6 Python 环境（先选个最快的源）"
+step "3/7 Python 环境（先选个最快的源）"
 if [ "$SPEED" = 1 ]; then
   run python3 运行时/测速.py --快 --挑选 || say "（测速失败，用默认源）"
 fi
@@ -118,7 +136,7 @@ run "$PY" -m pip install -q "${PIPARGS[@]}" ruamel.yaml \
   || { say "pip 装不上，检查网络或加 --mirror"; exit 1; }
 
 # ── 3~5. 其余交给 体检 --修复 ────────────────────────────────
-step "3/6 依赖 / 浏览器 / 三月七（体检 --修复）"
+step "4/7 依赖 / 浏览器 / 三月七（体检 --修复）"
 FIXARGS=()
 [ "$CN" = 1 ] && FIXARGS+=(--cn)
 if [ "$DRYRUN" = 1 ]; then
@@ -128,7 +146,7 @@ else
 fi
 
 # ── 6. 收尾体检 ─────────────────────────────────────────────
-step "6/6 最终体检"
+step "5/7 最终体检"
 if [ "$DRYRUN" = 1 ]; then
   say "[干跑] $PY 运行时/体检.py"
   say "干跑结束，什么都没改。"
