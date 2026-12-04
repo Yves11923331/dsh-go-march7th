@@ -14,6 +14,7 @@
 """
 import argparse
 import fcntl
+import json
 import os
 import signal
 import socket
@@ -30,6 +31,9 @@ import 任务表 as 表  # noqa: E402
 CONF = HERE / "本机路径.yaml"
 LOG_DIR = HERE / "日志"
 LOCK = HERE / ".运行锁"
+# 谁在跑、跑的是哪个：任何入口（面板/AI/网页控制台）都写这一份，插件只读。
+任务状态 = HERE / ".当前任务.json"
+状态已开始 = False
 BROWSER_TAG = "--march-7th-assistant-sr-cloud-game"
 DEBUG_PORT = 9222
 必需键 = ("chromium", "chromedriver", "浏览器profile", "登录态备份", "三月七目录")
@@ -77,15 +81,41 @@ def load_conf():
     return conf
 
 
+def 写状态(**kw):
+    """把当前任务写进 .当前任务.json（原子替换）。
+
+    只回答「跑的是哪个」，不回答「在不在跑」——后者永远看 flock。
+    写坏了也不影响跑任务：调用方吞掉异常。
+    """
+    try:
+        cur = json.loads(任务状态.read_text(encoding="utf-8")) if 任务状态.exists() else {}
+    except (OSError, ValueError):
+        cur = {}
+    cur.update(kw)
+    try:
+        临时 = 任务状态.with_suffix(".json.tmp")
+        临时.write_text(json.dumps(cur, ensure_ascii=False), encoding="utf-8")
+        临时.replace(任务状态)
+    except OSError:
+        pass
+
+
 def 拿锁():
-    """进程级文件锁。拿不到说明已经有一个在跑。"""
-    f = open(LOCK, "w")
+    """进程级文件锁。拿不到说明已经有一个在跑。
+
+    必须 a+ 再截断：以前用 "w" 会在抢锁**之前**把文件清空，
+    第二个进程哪怕被拒，也会把正在跑的那个 pid 抹掉——
+    结果界面以为空闲、状态条变「空闲」，任务其实还在跑。
+    """
+    f = open(LOCK, "a+", encoding="utf-8")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         f.close()
         raise 启动失败("已经有一个任务在跑了（同一账号同时只能一个云会话，否则报 -1034）。\n"
                        f"要是确定没在跑，删掉锁文件：{LOCK}")
+    f.seek(0)
+    f.truncate()
     f.write(str(os.getpid()))
     f.flush()
     return f
@@ -214,6 +244,8 @@ def main():
     ap.add_argument("--不关浏览器", action="store_true",
                     help="跑完留着浏览器方便人工接手（下次跑任务前要先关掉它）")
     ap.add_argument("--画质", default="0", choices=["0", "1", "2", "3"])
+    ap.add_argument("--来源", default="cli", choices=["cli", "ai", "panel", "web"],
+                    help="谁起的（写进 .当前任务.json，方便事后查）")
     args = ap.parse_args()
 
     if getattr(args, "列表") and args.任务:
@@ -249,6 +281,10 @@ def main():
             显示进程 = 确保虚拟显示()
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         日志 = LOG_DIR / f"{time.strftime('%m%d-%H%M')}-{tid}.log"
+        global 状态已开始
+        写状态(号=条目.get("号"), 名=名, id=tid, pid=os.getpid(), 开始=int(time.time()),
+               来源=args.来源, 日志=str(日志), 参数=sys.argv[1:])
+        状态已开始 = True
 
         with open(日志, "w", encoding="utf-8") as fh:  # 预热 + m7a 写同一份日志
             def 说(msg):
@@ -433,11 +469,16 @@ def 停止预热(预热):
 
 
 if __name__ == "__main__":
+    rc = 0
     try:
-        raise SystemExit(main())
+        rc = main()
     except 启动失败 as e:
         print(f"\n[没跑起来] {e}", file=sys.stderr)
-        raise SystemExit(3)
+        rc = 3
     except KeyboardInterrupt:
         print("\n已中断", file=sys.stderr)
-        raise SystemExit(130)
+        rc = 130
+    finally:
+        if 状态已开始:
+            写状态(结束=int(time.time()), 码=rc)
+    raise SystemExit(rc)

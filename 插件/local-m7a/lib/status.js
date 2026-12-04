@@ -1,0 +1,252 @@
+// 状态链：跑没在跑、上次结果、要不要提示——只在这里算一遍。
+//
+// 以前状态条、主控台、维护各算一遍「谁在跑」，口径还不一样：
+// 状态条看锁文件内容、面板看 /proc、维护又看别的，锁文件被截空时
+// 状态条说「空闲」而任务其实在跑。现在真相只有一个：
+//   在不在跑 → 运行时/面板.py 用 flock 判（run.running）
+//   跑的是哪个 → 插件自己写的 runs/state.json
+//   跑完什么结果 → 跑任务.py 外壳写的 runs/result.json
+import path from 'node:path'
+import { findRepo, run, tasksCache, updateTasks } from './repo.js'
+
+/** 面板最多 15 秒刷一次，快照留 10 秒，三个面板共用一次 Python。 */
+const TTL = 10_000
+const 启动窗口 = 120_000
+
+let 缓存 = { at: 0, value: null, inflight: null }
+/** 插件刚点了开始的任务：flock 出现前用它显示名字，窗口过后作废。 */
+let 最近启动 = null
+let TASKS = tasksCache()
+let TASKS_KEY = TASKS ? JSON.stringify(TASKS) : ''
+const 订阅 = new Set()
+
+/** 一份快照给状态条 / 主控台 / 日志 / 维护共用；force 会等掉正在取的那次再重取。 */
+export async function 快照(force = false) {
+  if (force && 缓存.inflight) {
+    try { await 缓存.inflight } catch { /* 上一次失败也照样重取 */ }
+  }
+  if (!force && 缓存.value && Date.now() - 缓存.at < TTL) return 缓存.value
+  if (缓存.inflight) return 缓存.inflight
+  const p = (async () => {
+    try {
+      const repo = findRepo()
+      if (!repo) return { ok: false, error: 'no-repo' }
+      const r = await run(repo.py, [path.join(repo.dir, '运行时', '面板.py')], {
+        cwd: repo.dir, timeout: 12_000,
+      })
+      let v
+      try {
+        v = JSON.parse(r.out)
+      } catch {
+        v = { ok: false, error: (r.err || r.out || '面板.py 没有输出').slice(-160) }
+      }
+      if (v && v.ok && Array.isArray(v.tasks)) 记住任务(v.tasks)
+      return v
+    } finally {
+      缓存.inflight = null
+    }
+  })()
+  缓存.inflight = p
+  const v = await p
+  缓存.value = v
+  缓存.at = Date.now()
+  return v
+}
+
+/** 点「开始」之后立刻记一笔，状态条不用等仓库那边写完文件。 */
+export function 记启动(task) {
+  最近启动 = { at: Date.now(), no: task.no, name: task.name }
+}
+
+/** 最近一次快照里的配置状况：缺哪些键（面板顶上的「还差几项」靠它）。 */
+export function 配置() {
+  const v = 缓存.value
+  const missing = Array.isArray(v?.config?.missing) ? v.config.missing : []
+  return { ok: v?.config?.ok !== false, missing }
+}
+
+/** 丢掉 TTL，让下一次取数真的去读。 */
+export function 作废() {
+  缓存.at = 0
+}
+
+function 记住任务(tasks) {
+  const key = JSON.stringify(tasks)
+  TASKS = tasks
+  if (key !== TASKS_KEY) {
+    TASKS_KEY = key
+    updateTasks(tasks)
+  }
+}
+
+export function 任务表() {
+  return Array.isArray(TASKS) ? TASKS : []
+}
+
+export function 任务(no) {
+  return 任务表().find((t) => t.no === Number(no)) ?? null
+}
+
+export function 键(scope) {
+  return typeof scope?.sessionId === 'string' && scope.sessionId !== '' ? scope.sessionId : 'default'
+}
+
+/** 动作（开始/停止/清理）之后手动叫醒状态条，不用等它下一个 20 秒。 */
+export function 订阅状态(fn) {
+  订阅.add(fn)
+  return () => 订阅.delete(fn)
+}
+
+export function 唤醒() {
+  for (const fn of [...订阅]) {
+    try { fn() } catch { /* 单个订阅坏了不影响别的 */ }
+  }
+}
+
+export function 截(s, n = 24) {
+  const chars = [...String(s ?? '')]
+  return chars.length > n ? `${chars.slice(0, n - 1).join('')}…` : chars.join('')
+}
+
+export function 时间差(ts, w) {
+  const min = Math.floor((Date.now() - ts * 1000) / 60000)
+  if (min < 1) return w.justNow
+  if (min < 60) return `${min}${w.minAgo}`
+  const h = Math.floor(min / 60)
+  if (h < 24) return `${h}${w.hourAgo}`
+  return `${Math.floor(h / 24)}${w.dayAgo}`
+}
+
+export function 结果文案(code, w) {
+  switch (code) {
+    case 0: return w.ok
+    case 3: return w.failed
+    case 4: return w.needLogin
+    case 5: return w.needConsent
+    case 124: return w.timeout
+    case 130: return w.interrupted
+    case 143: return w.interrupted
+    default: return `${w.exitCode} ${code}`
+  }
+}
+
+export function 登录文案(snap, w) {
+  const l = snap?.login ?? {}
+  if (l.profile === true) return l.backup === true ? w.loggedInBackup : w.loggedInNoBackup
+  if (l.profile === false) return w.loggedOut
+  return w.unknown
+}
+
+export function 存储文案(snap, w) {
+  const s = snap?.storage
+  if (!s) return '—'
+  return `${w.shots} ${s.shotsMB}MB · ${w.cache} ${s.cacheMB}MB`
+}
+
+/**
+ * 把快照（面板.py 汇的仓库状态）合成一份「现在是什么状况」。
+ * 所有面板和状态条都吃这一份，口径不会再分叉。
+ *
+ * 在不在跑、跑的是哪个都来自仓库那一份 .当前任务.json，
+ * 插件只额外记一个「我刚点了开始」的窗口，用来盖住 flock 出现前的一两秒。
+ */
+export function 状态(snap, w) {
+  const run = snap?.run ?? {}
+  const last = snap?.last && Number.isFinite(snap.last.code) ? snap.last : null
+  const 起 = 最近启动
+  const 起内 = Boolean(起) && Date.now() - 起.at < 启动窗口
+  // 结果时间是秒（int(time.time())），比较也取秒，别被毫秒截断骗成「还没结束」。
+  const 起秒 = 起 ? Math.floor(起.at / 1000) : 0
+  const 起后已有结果 = Boolean(last && 起 && last.at >= 起秒)
+  const 启动中 = !run.running && 起内 && !起后已有结果
+  const running = Boolean(run.running) || 启动中
+
+  const 文件开始 = Number(run.startedAt) * 1000 || 0
+  const startedAt = run.running ? (文件开始 || (起内 ? 起.at : 0)) : (启动中 ? 起.at : 0)
+  const 名 = run.running
+    ? (run.name || (起内 ? 起.name : '') || w.task)
+    : (启动中 ? 起.name : w.task)
+  const mins = running && startedAt ? Math.floor((Date.now() - startedAt) / 60000) : 0
+
+  const 配置缺 = Array.isArray(snap?.config?.missing) ? snap.config.missing : []
+  const 配置好 = snap?.config?.ok !== false
+  const lastTask = last ? 任务(last.no) : null
+  // 结果算不算「这一轮」的：插件刚点过开始，就只认开始之后写的那条。
+  const 结果新鲜 = last && (!起 || last.at >= 起秒)
+
+  let hintKind = ''
+  if (!配置好) hintKind = 'setup'
+  else if (!running) {
+    if (结果新鲜) {
+      if (last.code === 5) hintKind = 'consent'
+      else if (last.code === 4) hintKind = 'login'
+      else if (last.code === 3) hintKind = 'fail'
+    }
+    if (!hintKind && snap?.attention === 'consent') hintKind = 'consent'
+    if (!hintKind && snap?.attention === 'login') hintKind = 'login'
+  }
+
+  return {
+    running,
+    starting: 启动中,
+    配置好,
+    配置缺,
+    pid: run.pid ?? null,
+    source: run.source ?? '',
+    taskName: 名,
+    mins,
+    hintKind,
+    statusText: !配置好
+      ? `${w.needSetup} · ${缺项(配置缺)}`
+      : (running
+        ? `${w.running} · ${名}${mins ? ` ${mins}${w.minute}` : ''}`
+        : (snap && snap.ok === false ? `${w.idle} · ${w.readFail}` : w.idle)),
+    lastText: last
+      ? `${lastTask ? `${lastTask.no} ${lastTask.name}` : `#${last.no}`} · ${结果文案(last.code, w)} · ${时间差(last.at, w)}`
+      : w.none,
+    hintText: 建议文案(snap, { w, running, hintKind, last }),
+    loginText: 登录文案(snap, w),
+    storageText: 存储文案(snap, w),
+    backupText: snap?.login?.backup_exists ? w.backupOk : w.backupNone,
+    logName: snap?.log?.name ?? '',
+  }
+}
+
+/**
+ * 面板上那行灰字建议：新用户最常卡的三步按顺序给。
+ * 配置 → 协议/扫码/失败 → 登录后没快照 → 还没跑过。
+ */
+function 建议文案(snap, ctx) {
+  const w = ctx.w
+  if (ctx.hintKind) {
+    return {
+      consent: w.hintConsent, login: w.hintLogin, fail: w.hintFail, setup: w.hintSetup,
+    }[ctx.hintKind] ?? ''
+  }
+  if (ctx.running) return ''
+  const 登录 = snap?.login ?? {}
+  if (登录.profile === true && 登录.backup !== true) return w.hintSnapshot
+  if (!ctx.last && snap?.config?.ok !== false) return w.hintFirstRun
+  return ''
+}
+
+/** 「还差哪几项」：最多列两个，多的折成「等 N 项」。 */
+function 缺项(list) {
+  const 名 = list.map((x) => String(x).replace(/（路径不对）$/, ''))
+  if (名.length === 0) return '0'
+  const 前 = 名.slice(0, 2).join('、')
+  return 名.length > 2 ? `${前} 等 ${名.length} 项` : 前
+}
+
+/** 状态条那一行（≤24 字）：未配置 → 在跑 → 待处理 → 空闲。 */
+export function 条文案(s, w) {
+  if (!s.配置好) return { text: 截(w.stripSetup, 24), icon: 'warning', tone: 'warn' }
+  if (s.running) {
+    const tail = s.mins ? ` · ${s.mins}${w.minute}` : ''
+    return { text: 截(`${w.stripRun}${s.taskName}${tail}`, 24), icon: 'running', tone: 'info' }
+  }
+  if (s.hintKind === 'consent') return { text: 截(w.stripConsent, 24), icon: 'warning', tone: 'warn' }
+  if (s.hintKind === 'login') return { text: 截(w.stripScan, 24), icon: 'qr', tone: 'warn' }
+  if (s.hintKind === 'fail') return { text: 截(w.stripFail, 24), icon: 'warning', tone: 'warn' }
+  return { text: 截(w.stripIdle, 24), icon: 'robot' }
+}

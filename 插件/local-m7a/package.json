@@ -1,0 +1,84 @@
+{
+  "name": "local-m7a",
+  "version": "0.2.0",
+  "private": true,
+  "description": "三月七控制台：在 dsh-go 原生面板里跑/看/停 运行时/跑任务.py，不经过模型。",
+  "type": "module",
+  "main": "lib/index.js",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.2 <0.3.0-0"
+  },
+  "dshGo": {
+    "v": 1,
+    "title": {
+      "zh": "三月七控制台",
+      "en": "March7th"
+    },
+    "icon": "robot",
+    "contributes": {
+      "composer.actions": [
+        {
+          "id": "open",
+          "label": {
+            "zh": "三月七",
+            "en": "March7th"
+          },
+          "icon": "robot"
+        }
+      ],
+      "composer.strip": [
+        {
+          "id": "status",
+          "icon": "clock",
+          "panel": "console"
+        }
+      ],
+      "panels": [
+        {
+          "id": "console",
+          "title": {
+            "zh": "三月七控制台",
+            "en": "March7th"
+          },
+          "icon": "robot",
+          "placement": [
+            "chat.panel",
+            "session.tab",
+            "features"
+          ]
+        },
+        {
+          "id": "logs",
+          "title": {
+            "zh": "运行日志",
+            "en": "Run log"
+          },
+          "icon": "terminal",
+          "placement": [
+            "chat.panel",
+            "session.tab",
+            "features"
+          ]
+        },
+        {
+          "id": "maint",
+          "title": {
+            "zh": "维护",
+            "en": "Maintenance"
+          },
+          "icon": "wrench",
+          "placement": [
+            "chat.panel",
+            "session.tab",
+            "features"
+          ]
+        }
+      ]
+    }
+  }
+}

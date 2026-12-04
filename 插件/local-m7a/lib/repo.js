@@ -1,0 +1,247 @@
+// 和本仓库的 Python 脚本打交道：找仓库、找解释器、跑一次性命令、记任务状态。
+// 插件目录是链接进 profile 的，删掉插件目录就没了，所以状态文件也放这里。
+import { spawn } from 'node:child_process'
+import {
+  existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync,
+} from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
+
+export const PLUGIN_ROOT = path.resolve(import.meta.dirname, '..')
+export const RUNS = path.join(PLUGIN_ROOT, 'runs')
+export const TASKS_FILE = path.join(RUNS, 'tasks.json')
+
+const 仓库候选 = [
+  () => process.env.M7A_DIR,
+  () => '/root/workspace/dsh-march7th',
+  () => path.join(homedir(), 'workspace', 'dsh-march7th'),
+  () => process.cwd(),
+]
+
+/** 找 dsh-march7th 仓库；找到后连带选一个能用的 Python。 */
+export function findRepo() {
+  for (const 取 of 仓库候选) {
+    let dir
+    try {
+      dir = 取()
+    } catch {
+      continue
+    }
+    if (typeof dir !== 'string' || dir === '') continue
+    if (!existsSync(path.join(dir, '运行时', '跑任务.py'))) continue
+    return { dir, py: pythonFor(dir) }
+  }
+  return null
+}
+
+function pythonFor(dir) {
+  const 候选 = [
+    process.env.M7A_PYTHON,
+    path.join(dir, '.venv', 'bin', 'python3'),
+    path.join(homedir(), '.venv-dsh-march7th', 'bin', 'python3'),
+  ]
+  for (const py of 候选) {
+    if (typeof py === 'string' && py !== '' && existsSync(py)) return py
+  }
+  return 'python3'
+}
+
+/** 跑一次短命令（面板取数、清理、登录态），超时/中断都能收尾。 */
+export function run(cmd, args, { cwd, timeout = 15000, signal, env } = {}) {
+  return new Promise((resolve) => {
+    let out = ''
+    let err = ''
+    let settled = false
+    let timer = null
+    const finish = (code, extra = {}) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      resolve({ code, out, err, ...extra })
+    }
+    let child
+    try {
+      child = spawn(cmd, args, {
+        cwd,
+        env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', ...env },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    } catch (e) {
+      finish(-1, { error: String(e && e.message ? e.message : e) })
+      return
+    }
+    child.stdout.on('data', (d) => { out += d.toString('utf8') })
+    child.stderr.on('data', (d) => { err += d.toString('utf8') })
+    child.on('error', (e) => finish(-1, { error: String(e && e.message ? e.message : e) }))
+    child.on('close', (code) => finish(code ?? -1))
+    timer = setTimeout(() => {
+      try { child.kill('SIGTERM') } catch { /* 已经退了 */ }
+      finish(124, { timedOut: true })
+    }, timeout)
+    if (signal) {
+      if (signal.aborted) {
+        try { child.kill('SIGTERM') } catch { /* 已经退了 */ }
+        finish(130, { aborted: true })
+      } else {
+        signal.addEventListener('abort', () => {
+          try { child.kill('SIGTERM') } catch { /* 已经退了 */ }
+          finish(130, { aborted: true })
+        }, { once: true })
+      }
+    }
+  })
+}
+
+export function readJson(file, fallback = null) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return fallback
+  }
+}
+
+export function writeJson(file, value) {
+  try {
+    mkdirSync(path.dirname(file), { recursive: true })
+    const tmp = `${file}.tmp`
+    writeFileSync(tmp, JSON.stringify(value), 'utf8')
+    renameSync(tmp, file)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 跑任务.py 用 flock 锁文件表示「正在跑」，里面写的是 pid。
+ * 这里只拿 pid 做事（发 SIGTERM）；**在不在跑**由 面板.py 的 flock 判，
+ * 不再靠文件内容猜——锁文件可能被截空，旧 pid 也可能被系统复用。
+ */
+export function readLockPid(dir) {
+  let pid
+  try {
+    pid = Number.parseInt(readFileSync(path.join(dir, '运行时', '.运行锁'), 'utf8').trim(), 10)
+  } catch {
+    return null
+  }
+  if (!Number.isFinite(pid) || pid <= 0) return null
+  try {
+    const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ')
+    return cmd.includes('跑任务.py') ? pid : null
+  } catch {
+    return null
+  }
+}
+
+function q(s) {
+  return `'${String(s).replaceAll("'", `'\\''`)}'`
+}
+
+/** 起一个和引擎解绑的后台任务；立刻返回，任务跑几分钟到几十分钟。 */
+export function launchTask({ repo, py, task, logPath }) {
+  mkdirSync(RUNS, { recursive: true })
+  const script = path.join(repo, '运行时', '跑任务.py')
+  // 外壳只做两件事：把输出落到插件日志、把自己和引擎解绑。
+  // 「谁在跑、跑的是哪个」由 跑任务.py 自己写 运行时/.当前任务.json，
+  // 所以面板、AI、网页控制台起的任务看到的是同一份状态。
+  const shell = [
+    `exec >> ${q(logPath)} 2>&1`,
+    `cd ${q(repo)}`,
+    `${q(py)} ${q(script)} ${q(String(task.no))} --来源 panel`,
+  ].join('\n')
+  const child = spawn('bash', ['-c', shell], {
+    cwd: repo,
+    detached: true,
+    stdio: 'ignore',
+    env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
+  })
+  // spawn 失败是异步 error 事件；不接住会把整个引擎带崩。
+  child.on('error', () => {})
+  child.unref()
+  pruneLogs()
+  return { pid: child.pid }
+}
+
+/** 找带三月七 TAG 的 chrome（和 跑任务.py 用同一个标记），返回 pid 列表。 */
+export function taggedBrowserPids() {
+  const hits = []
+  let names = []
+  try { names = readdirSync('/proc') } catch { return hits }
+  for (const name of names) {
+    if (!/^\d+$/.test(name)) continue
+    let cmd = ''
+    try { cmd = readFileSync(`/proc/${name}/cmdline`, 'utf8').replaceAll('\0', ' ') } catch { continue }
+    if (cmd.includes('--march-7th-assistant-sr-cloud-game')) hits.push(Number(name))
+  }
+  return hits
+}
+
+/** 扫码后正常关浏览器：SIGTERM 让它落盘 cookie；绝不能 kill -9。 */
+export function closeTaggedBrowsers() {
+  let n = 0
+  for (const pid of taggedBrowserPids()) {
+    try { process.kill(pid, 'SIGTERM'); n += 1 } catch { /* 已经退了 */ }
+  }
+  return n
+}
+
+/** 起网页控制台（扫码用）；它自己会一直跑，和任务互不影响。 */
+export function launchConsole({ repo, py, logPath }) {
+  mkdirSync(RUNS, { recursive: true })
+  const script = path.join(repo, '运行时', '控制台.py')
+  const wrapper = [
+    `exec >> ${q(logPath)} 2>&1`,
+    `cd ${q(repo)}`,
+    `${q(py)} ${q(script)}`,
+  ].join('\n')
+  const child = spawn('bash', ['-c', wrapper], {
+    cwd: repo,
+    detached: true,
+    stdio: 'ignore',
+    env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
+  })
+  child.on('error', () => {})
+  child.unref()
+  return child.pid
+}
+
+/** 只留最近 10 份外壳日志，多的真删掉——以前是清空成 0 字节，目录里越堆越多。 */
+export function pruneLogs() {
+  try {
+    const files = readdirSync(RUNS)
+      .filter((n) => n.endsWith('.log'))
+      .map((n) => {
+        const p = path.join(RUNS, n)
+        try { return { p, t: statSync(p).mtimeMs } } catch { return null }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.t - a.t)
+    for (const { p } of files.slice(10)) {
+      try { unlinkSync(p) } catch { /* 删不掉就算了 */ }
+    }
+  } catch {
+    /* 目录还不存在 */
+  }
+}
+
+/** 网页控制台（控制台.py）的进程；重复点「开控制台」不该再起一个。 */
+export function consolePid() {
+  try {
+    for (const name of readdirSync('/proc')) {
+      if (!/^\d+$/.test(name)) continue
+      let cmd = ''
+      try { cmd = readFileSync(`/proc/${name}/cmdline`, 'utf8').replaceAll('\0', ' ') } catch { continue }
+      if (cmd.includes('控制台.py')) return Number(name)
+    }
+  } catch { /* /proc 读不了就当没开 */ }
+  return null
+}
+
+export function tasksCache() {
+  const v = readJson(TASKS_FILE, null)
+  return Array.isArray(v) ? v : null
+}
+
+export function updateTasks(tasks) {
+  if (Array.isArray(tasks) && tasks.length > 0) writeJson(TASKS_FILE, tasks)
+}

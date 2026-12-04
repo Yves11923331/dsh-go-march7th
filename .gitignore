@@ -2,6 +2,7 @@
 .session-backup/
 运行时/本机路径.yaml
 运行时/.运行锁
+运行时/.当前任务.json
 运行时/.源.json
 运行时/日志/
 运行时/截图/
@@ -21,3 +22,4 @@ secrets/
 __pycache__/
 *.pyc
 *.log
+插件/local-m7a/runs/

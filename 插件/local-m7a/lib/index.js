@@ -1,0 +1,467 @@
+// 三月七控制台：把 运行时/跑任务.py 那套编排搬进 dsh-go 的原生面板。
+// 点按 → 直接调 Python 脚本 → 面板显示结果；模型不参与，也不需要用户敲命令。
+//
+// 这一版把「谁在跑」收敛成一个地方（status.js）：
+//   状态条、主控台、维护都吃同一份 状态()，动作之后再 唤醒() 让状态条立刻变，
+//   破坏性操作（清理 / 恢复登录态）改成两步确认。
+import path from 'node:path'
+import {
+  RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readLockPid, run,
+} from './repo.js'
+import {
+  任务, 任务表, 快照, 作废, 唤醒, 订阅状态, 条文案, 截, 记启动, 状态, 配置, 键,
+} from './status.js'
+import { consoleView, logView, maintView, words } from './view.js'
+import { 人类间隔, 读设置, 写设置 } from './settings.js'
+
+export const name = 'local-m7a'
+
+/** 每个对话选中的任务；引擎重启就没了，只影响「选了哪个」。 */
+const picked = new Map()
+/** 清理 / 恢复登录态的第二步确认；存的是「刚才点了什么」。 */
+const 待确认 = new Map()
+/** 防双击：pending 还没回来时再点一次别再起一个。 */
+let 点过开始 = 0
+/** 最近一次体检没过的项；首屏向导里绑 data.doctorRows。 */
+let 体检行 = []
+const 启动窗口 = 15_000
+const 确认时限 = 120_000
+
+
+function 语言(event) {
+  return words({ locale: event?.locale })
+}
+
+function 已确认(event) {
+  return event?.value?.confirmed === true
+}
+
+function 确认中(scope) {
+  const k = 键(scope)
+  const a = 待确认.get(k)
+  if (!a) return null
+  if (Date.now() - a.at > 确认时限) {
+    待确认.delete(k)
+    return null
+  }
+  return a
+}
+
+/** 主控台 / 维护 / 日志 共用的三段文字。 */
+function 文本组(s) {
+  return { storageText: s.storageText, loginText: s.loginText, backupText: s.backupText }
+}
+
+async function 控制台数据(scope, caps) {
+  const w = words(caps)
+  const repo = findRepo()
+  if (!repo) {
+    return {
+      statusText: w.noRepo, lastText: '—', loginText: '—', storageText: '—',
+      hintText: '', selectedLabel: '', logName: '',
+    }
+  }
+  const snap = await 快照()
+  const s = 状态(snap, w)
+  const t = 任务(picked.get(键(scope)))
+  return {
+    statusText: s.statusText,
+    lastText: s.lastText,
+    doctorRows: 体检行,
+    ...文本组(s),
+    hintText: s.hintText,
+    selectedLabel: t ? `${w.picked}${t.no} ${t.name}（${t.time}）` : w.pick,
+    logName: s.logName,
+  }
+}
+
+async function 日志数据(scope, caps) {
+  const w = words(caps)
+  const snap = await 快照()
+  const lines = Array.isArray(snap?.log?.tail) ? snap.log.tail.slice(-40) : []
+  return {
+    logName: snap?.log?.name ? `${w.latestLog} ${snap.log.name}` : '',
+    empty: lines.length === 0 ? w.emptyLog : '',
+    lines: lines.map((t) => ({ title: t })),
+  }
+}
+
+async function 维护数据(scope, caps) {
+  const w = words(caps)
+  const snap = await 快照()
+  const s = 状态(snap, w)
+  const 设 = 读设置()
+  return {
+    ...文本组(s),
+    statusText: s.statusText,
+    watchdogText: `${w.wdEvery}${人类间隔(设.watchdogSec)}`,
+    patrolText: 设.patrolMin ? `${w.patrolEvery}${人类间隔(设.patrolMin * 60)}` : w.patrolOff,
+    targetText: 目标名(w)[设.patrolTarget],
+    selWatchdog: String(设.watchdogSec),
+    selPatrol: String(设.patrolMin),
+    selTarget: 设.patrolTarget,
+  }
+}
+
+/** 拼给模型看的一句话：参数已经填好，照着建就行。 */
+function 巡检指令(设, 目标) {
+  const 间隔 = 设.patrolMin
+  return [
+    `用 schedule_create 建一个名为「三月七巡检」的定时任务：每 ${间隔} 分钟一次，目标「${目标}」，`,
+    `提示词用下面这段：`,
+    `\n巡检：读 python3 运行时/面板.py 的 JSON（run / last / attention，和手机面板同一份状态）。`,
+    `只看这几种异常：在跑、待确认协议、待扫码登录、上次失败、跑了 90 分钟还没结束。`,
+    `有异常就用一句话说清是什么、要不要本人处理；没有异常只回「正常」，不要展开、不要建议、不要复述数据。`,
+    `不要起任务、不要点同意、不要恢复登录态。`,
+  ].join('')
+}
+
+function 目标名(w) {
+  return { this_session: w.targetHere, new_once: w.targetDedicated, new: w.targetFresh }
+}
+
+export function apply(ctx) {
+  ctx.inject(['dshGo'], (ctx) => {
+    void 快照(true).catch(() => {})
+
+    // 输入框上方的两个入口：一个胶囊，一个常驻状态条（点状态条也进面板）。
+    ctx.dshGo.on('open', () => ({ open: 'panel:console' }))
+
+    ctx.dshGo.strip('status', (scope, emit, caps) => {
+      const w = words(caps)
+      let stopped = false
+      let 上次 = Date.now()
+      const push = async (force = false) => {
+        if (stopped) return
+        if (!findRepo()) {
+          emit({ text: 截(w.stripNoRepo), icon: 'warning', tone: 'bad' })
+          return
+        }
+        const snap = await 快照(force)
+        if (stopped) return
+        emit(条文案(状态(snap, w), w))
+      }
+      void push()
+      // 看门狗：5 秒对一次表，到点才真去读；间隔来自面板设置，改完生效。
+      const hb = setInterval(() => {
+        if (stopped) return
+        const 秒 = 读设置().watchdogSec
+        if (Date.now() - 上次 < 秒 * 1000) return
+        上次 = Date.now()
+        void push()
+      }, 5_000)
+      // 点开始 / 停止 / 清理之后立刻刷一次，不等看门狗。
+      const off = 订阅状态(() => {
+        上次 = Date.now()
+        void push(true)
+      })
+      return () => {
+        stopped = true
+        clearInterval(hb)
+        off()
+      }
+    })
+
+    /** 恢复登录态：先记住点了哪个，再由确认卡真正执行（会覆盖 profile 的 Cookies）。 */
+    const 问确认 = (kind) => (scope) => {
+      待确认.set(键(scope), { kind, at: Date.now() })
+      return { refresh: true }
+    }
+
+    const 共用 = {
+      refresh: () => {
+        作废()
+        return { refresh: true }
+      },
+      home: () => ({ open: 'panel:console' }),
+      logs: () => ({ open: 'panel:logs' }),
+      maint: () => ({ open: 'panel:maint' }),
+      console: (scope, event) => {
+        const w = 语言(event)
+        const repo = findRepo()
+        if (!repo) return { toast: 截(w.noRepoShort, 40) }
+        if (consolePid()) return { toast: 截(w.webAlready, 40) }
+        try {
+          launchConsole({ repo: repo.dir, py: repo.py, logPath: path.join(RUNS, 'console.log') })
+        } catch {
+          return { toast: 截(w.webFail, 40) }
+        }
+        return { toast: 截(w.webOpened, 40) }
+      },
+      // 关浏览器也要先问 flock：跑任务时关掉会毁掉这次会话（cookie 也来不及落盘）。
+      'browser:close': (scope, event) => {
+        const w = 语言(event)
+        const repo = findRepo()
+        if (!repo) return { toast: 截(w.noRepoShort, 40) }
+        return {
+          pending: { label: 截(w.checking, 16), timeoutMs: 15_000 },
+          result: async () => {
+            const snap = await 快照(true)
+            if (snap?.run?.running) return { toast: 截(w.browserBusy, 40) }
+            const n = closeTaggedBrowsers()
+            return { toast: 截(n ? w.closedBrowser : w.noBrowser, 40) }
+          },
+        }
+      },
+      // 新用户第一站：体检。缺什么直接列出来，修复用仓库存好的命令。
+      doctor: (scope, event) => {
+        const w = 语言(event)
+        const repo = findRepo()
+        if (!repo) return { toast: 截(w.noRepoShort, 40) }
+        return {
+          pending: { label: 截(w.doctoring, 16), timeoutMs: 60_000 },
+          result: async (signal) => {
+            const r = await run(repo.py, [path.join(repo.dir, '运行时', '体检.py'), '--json'], {
+              cwd: repo.dir, timeout: 55_000, signal,
+            })
+            let rows = []
+            try {
+              rows = JSON.parse(r.out).rows ?? []
+            } catch {
+              return { toast: 截(w.doctorErr, 40) }
+            }
+            const bad = rows.filter((x) => !x.ok)
+            体检行 = bad.map((x) => ({
+              title: x.id,
+              subtitle: [x.detail, x.hint].filter(Boolean).join(' · '),
+            }))
+            作废()
+            // 延迟结果只允许 insert/copy/toast/patch，不能带 refresh
+            if (bad.length === 0) return { toast: 截(w.doctorOk, 40), patch: { doctorRows: 体检行 } }
+            return {
+              toast: 截(`${w.doctorFail(bad.length)}：${bad[0].id}`, 40),
+              patch: { doctorRows: 体检行 },
+            }
+          },
+        }
+      },
+      'set:watchdog': (scope, event) => {
+        const w = 语言(event)
+        const 设 = 写设置({ watchdogSec: event?.value?.value })
+        return {
+          patch: { selWatchdog: String(设.watchdogSec), watchdogText: `${w.wdEvery}${人类间隔(设.watchdogSec)}` },
+          toast: 截(`${w.wdEvery}${人类间隔(设.watchdogSec)}`, 40),
+        }
+      },
+      'set:patrol': (scope, event) => {
+        const w = 语言(event)
+        const 设 = 写设置({ patrolMin: event?.value?.value })
+        return {
+          patch: {
+            selPatrol: String(设.patrolMin),
+            patrolText: 设.patrolMin ? `${w.patrolEvery}${人类间隔(设.patrolMin * 60)}` : w.patrolOff,
+          },
+          toast: 截(设.patrolMin ? w.patrolOn : w.patrolOff, 40),
+        }
+      },
+      'set:target': (scope, event) => {
+        const w = 语言(event)
+        const 值 = String(event?.value?.value ?? '')
+        if (!['this_session', 'new_once', 'new'].includes(值)) return { toast: 截(w.targetBad, 40) }
+        const 设 = 写设置({ patrolTarget: 值 })
+        return {
+          patch: { selTarget: 设.patrolTarget, targetText: 目标名(w)[设.patrolTarget] },
+          toast: 截(目标名(w)[设.patrolTarget], 40),
+        }
+      },
+      // 巡检本身只能由模型建（插件叫不醒模型），所以面板把参数固化成一句话交给 AI。
+      'patrol:prompt': (scope, event) => {
+        const w = 语言(event)
+        const 设 = 读设置()
+        if (!设.patrolMin) return { toast: 截(w.patrolNeedInterval, 40) }
+        return { insert: 巡检指令(设, 目标名(w)[设.patrolTarget]), toast: 截(w.promptReady, 40) }
+      },
+      'copy:fix': (scope, event) => {
+        const w = 语言(event)
+        return { insert: w.setupCmd, toast: 截(w.copied, 40) }
+      },
+      'clean:status': 清理('status'),
+      'clean:daily': 清理('daily'),
+      'clean:image': 清理('image'),
+      'clean:full': 清理('full'),
+      'login:snapshot': 登录态操作('snapshot'),
+      'ask:restore': 问确认('restore'),
+      'do:restore': (scope, event) => {
+        const w = 语言(event)
+        const armed = 确认中(scope)
+        待确认.delete(键(scope))
+        if (!armed || armed.kind !== 'restore') return { toast: 截(w.nothingToDo, 40), refresh: true }
+        if (!已确认(event)) return { toast: 截(w.cancelled, 40), refresh: true }
+        return 登录态操作('restore')(scope, event)
+      },
+    }
+
+    ctx.dshGo.panel('console', {
+      view: (scope, caps) => consoleView(任务表(), caps, 配置()),
+      data: (scope, emit, caps) => {
+        let stopped = false
+        const push = async () => {
+          const data = await 控制台数据(scope, caps)
+          if (!stopped) emit(data)
+        }
+        void push()
+        const timer = setInterval(() => { void push() }, 15_000)
+        return () => {
+          stopped = true
+          clearInterval(timer)
+        }
+      },
+      actions: {
+        ...共用,
+        pick: (scope, event) => {
+          const w = 语言(event)
+          const t = 任务(event?.value?.no)
+          if (!t) return { toast: w.noTask }
+          if (t.lock) return { toast: 截(`${w.locked}: ${t.lock}`, 40) }
+          picked.set(键(scope), t.no)
+          return {
+            patch: { selectedLabel: `${w.picked}${t.no} ${t.name}（${t.time}）` },
+            toast: 截(`${w.selected}${t.no} ${t.name}`, 40),
+          }
+        },
+        start: (scope, event) => {
+          const w = 语言(event)
+          const repo = findRepo()
+          if (!repo) return { toast: 截(w.noRepoShort, 40) }
+          if (Date.now() - 点过开始 < 启动窗口) return { toast: 截(w.busy, 40) }
+          const t = 任务(picked.get(键(scope)))
+          if (!t) return { toast: 截(w.pickFirst, 40) }
+          if (t.lock) return { toast: 截(`${w.locked}: ${t.lock}`, 40) }
+          // 先占住：pending 走 async，双击的第二下不该也进检查流程。
+          点过开始 = Date.now()
+          return {
+            pending: { label: 截(w.checking, 16), timeoutMs: 15_000 },
+            result: async () => {
+              // 起进程前问一次 flock：网页控制台那边起的任务这里也要拦住。
+              const snap = await 快照(true)
+              if (snap?.run?.running) {
+                点过开始 = 0
+                return { toast: 截(w.busy, 40) }
+              }
+              const d = new Date()
+              const stamp = `${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+                + `-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
+              const logPath = path.join(RUNS, `${stamp}-${t.no}-${t.id}.log`)
+              try {
+                launchTask({ repo: repo.dir, py: repo.py, task: t, logPath })
+                记启动(t)
+              } catch (e) {
+                点过开始 = 0
+                return { toast: 截(`${w.startFail} ${e?.message ?? e}`, 40) }
+              }
+              作废()
+              唤醒()
+              return { toast: 截(w.started(t.name), 40) }
+            },
+          }
+        },
+        stop: (scope, event) => {
+          const w = 语言(event)
+          const repo = findRepo()
+          const pid = repo ? readLockPid(repo.dir) : null
+          if (!pid) return { toast: 截(w.notRunning, 40) }
+          try {
+            process.kill(pid, 'SIGTERM')
+          } catch {
+            return { toast: 截(w.stopFail, 40) }
+          }
+          作废()
+          唤醒()
+          return { toast: 截(w.stopping, 40), refresh: true }
+        },
+      },
+    })
+
+    ctx.dshGo.panel('logs', {
+      view: (scope, caps) => logView(caps),
+      data: (scope, emit, caps) => {
+        let stopped = false
+        const push = async () => {
+          const data = await 日志数据(scope, caps)
+          if (!stopped) emit(data)
+        }
+        void push()
+        const timer = setInterval(() => { void push() }, 15_000)
+        return () => {
+          stopped = true
+          clearInterval(timer)
+        }
+      },
+      actions: { ...共用 },
+    })
+
+    ctx.dshGo.panel('maint', {
+      view: (scope, caps) => maintView(caps, 确认中(scope)),
+      data: (scope, emit, caps) => {
+        let stopped = false
+        const push = async () => {
+          const data = await 维护数据(scope, caps)
+          if (!stopped) emit(data)
+        }
+        void push()
+        return () => { stopped = true }
+      },
+      actions: { ...共用 },
+    })
+  })
+}
+
+/** 清理预设；结果回 toast，并把新的占用数字补进面板。 */
+function 清理(preset) {
+  return (scope, event) => {
+    const w = 语言(event)
+    return {
+      pending: { label: 截(preset === 'status' ? w.checking : w.cleaning, 16), timeoutMs: 60_000 },
+      result: async (signal) => {
+        const repo = findRepo()
+        if (!repo) return { toast: 截(w.noRepoShort, 40) }
+        const args = [path.join(repo.dir, '运行时', '清理.py')]
+        if (preset === 'status') args.push('--看')
+        else args.push('--预设', { daily: '日常', image: '图片', full: '彻底' }[preset])
+        const r = await run(repo.py, args, { cwd: repo.dir, timeout: 55_000, signal })
+        作废()
+        const snap = await 快照(true)
+        const s = 状态(snap, w)
+        if (r.code !== 0) return { toast: 截(`${w.opFail} ${w.clean}`, 40), patch: 文本组(s) }
+        if (preset === 'status') {
+          return { toast: 截(s.storageText, 40), patch: 文本组(s) }
+        }
+        const m = r.out.match(/合计释放\s*([\d.]+)MB/)
+        return {
+          toast: 截(`${w.cleaned} ${m ? `${m[1]}MB` : ''}`.trim(), 40),
+          patch: 文本组(s),
+        }
+      },
+    }
+  }
+}
+
+/** 登录态快照 / 恢复；在跑任务时恢复会把 cookie 写坏，直接拒。 */
+function 登录态操作(kind) {
+  return (scope, event) => {
+    const w = 语言(event)
+    return {
+      pending: { label: 截(kind === 'snapshot' ? w.snapshotting : w.restoring, 16), timeoutMs: 45_000 },
+      result: async (signal) => {
+        const repo = findRepo()
+        if (!repo) return { toast: 截(w.noRepoShort, 40) }
+        if (kind === 'restore') {
+          // 跑任务时恢复会把 cookie 写坏；问 flock，不听缓存的。
+          const 现在 = await 快照(true)
+          if (现在?.run?.running) return { toast: 截(w.restoreBusy, 40) }
+        }
+        const r = await run(repo.py, [path.join(repo.dir, '运行时', '登录态.py'), kind], {
+          cwd: repo.dir, timeout: 40_000, signal,
+        })
+        作废()
+        const snap = await 快照(true)
+        const s = 状态(snap, w)
+        if (r.code !== 0) return { toast: 截(`${w.opFail} ${kind === 'snapshot' ? w.snap : w.restore}`, 40), patch: 文本组(s) }
+        return {
+          toast: 截(kind === 'snapshot' ? w.snapDone : w.restoreDone, 40),
+          patch: 文本组(s),
+        }
+      },
+    }
+  }
+}
