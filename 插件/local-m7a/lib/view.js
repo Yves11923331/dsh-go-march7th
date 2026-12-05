@@ -9,9 +9,16 @@ const WORDS = {
     picked: '已选：',
     start: '开始运行', stop: '停止', logs: '日志', maint: '维护',
     refresh: '刷新', home: '回主控', web: '开控制台', locked: '跑不了', task: '任务',
+    repoUpstream: '上游 · 三月七小助手', repoOurs: '本项目 · dsh-go-march7th',
+    repoNote: '上游与本项目均为 GPL-3.0；只做启动编排，不含上游代码。',
+    askAi: '不会用？在对话里问 AI，它会按仓库里的使用指南带你走。',
+    loginGuideTitle: '初次登录 / 登录失效',
+    loginGuideSub: '点一下把「带我登录」放进输入框，AI 逐步引导（每步需你确认）',
+    loginGuideDone: '已放进输入框，点发送',
+    loginGuideCmd: '带我登录',
     loading: '还没读到任务表。点「刷新」；一直这样就看 运行时/面板.py 能不能单独跑。',
-    noRepo: '没找到 dsh-march7th 仓库。设 M7A_DIR 指向它，或放到 ~/workspace/dsh-march7th。',
-    noRepoShort: '没找到 dsh-march7th 仓库',
+    noRepo: '没找到 dsh-go-march7th 仓库。设 M7A_DIR 指向它，或放到 ~/workspace/dsh-go-march7th。',
+    noRepoShort: '没找到 dsh-go-march7th 仓库',
     logTitle: '运行日志', logHint: '最近一份日志；跑任务时面板每 15 秒刷一次。',
     latestLog: '日志：', emptyLog: '还没有日志。',
     maintTitle: '维护',
@@ -22,7 +29,7 @@ const WORDS = {
     c4: 'C4 彻底清理', c4d: '再加浏览器缓存，省 40~50MB',
     loginHint: '登录态：登录一次要扫码，掉了先恢复备份。',
     snap: '快照登录态', snapd: 'Cookies 等复制到备份',
-    restore: '恢复登录态', restored: '从备份写回 profile',
+    restore: '恢复登录态', restored: '从备份写回 profile（确认后覆盖）',
     storageRow: '存储', loginRow: '登录态', backupRow: '备份',
     running: '运行中', idle: '空闲', readFail: '面板读不出来',
     none: '还没有运行记录',
@@ -33,9 +40,9 @@ const WORDS = {
     loggedOut: '未登录（要扫码）', unknown: '读不出来',
     shots: '截图', cache: '缓存', backupOk: '有', backupNone: '没有',
     hintConsent: '停在协议确认：需要你本人处理，面板不会代点。',
-    hintLogin: '登录态失效：点下面「开控制台」扫码，扫完回来点刷新。',
+    hintLogin: '登录态失效：点「开控制台」，在「画面」页点「登录二维码」；或直接让 AI 出码，扫完点刷新。',
     hintSnapshot: '登录好了：去「维护」点一次「快照登录态」，下次掉线才救得回来。',
-    hintFirstRun: '第一次跑？建议先点 18 界面自检——看到浏览器起来，就说明这条路通了。',
+    hintFirstRun: '第一次跑？建议先点 17 界面自检——看到浏览器起来，就说明这条路通了。',
     hintFail: '上次没跑起来，点「日志」看原因。',
     noTask: '没有这个任务', selected: '已选 ', pickFirst: '先点一个任务',
     busy: '已经有一个在跑了', startFail: '起不来：',
@@ -45,9 +52,12 @@ const WORDS = {
     opFail: '没成功：', snapshotting: '快照中', restoring: '恢复中',
     snapDone: '已快照登录态', restoreDone: '已恢复登录态',
     restoreBusy: '跑任务时不能恢复登录态',
-    webOpened: '控制台已开：手机浏览器访问 127.0.0.1:8099',
+    webOpened: '控制台已开，已复制 127.0.0.1:8099',
     webFail: '起不来控制台，看日志',
-    closeBrowser: '关浏览器', closedBrowser: '已让浏览器退出（会落盘 cookie）',
+    webD: '起 8099 网页控制台（登录二维码 / 看画面），地址自动复制',
+    stopConsole: '关控制台', stopConsoleD: '停掉 8099 网页控制台，不影响任务',
+    closeBrowser: '关云游戏浏览器', closeBrowserD: '只关云游戏 Chrome，不关控制台；任务在跑时不给关',
+    closedBrowser: '已让浏览器退出（会落盘 cookie）',
     noBrowser: '没有开着的浏览器', browserBusy: '任务在跑，不能关浏览器',
     statusRow: '状态',
     needSetup: '待配置', stripSetup: '三月七 · 待配置',
@@ -69,7 +79,8 @@ const WORDS = {
     copyCmd: '把修复命令放进输入框', copied: '命令已放进输入框',
     checking: '检查中', cancel: '取消', cancelled: '已取消',
     nothingToDo: '先点上面的清理档位或恢复',
-    webAlready: '控制台已经开着，切到浏览器看',
+    webAlready: '控制台在跑，已复制 127.0.0.1:8099',
+    consoleStopped: '控制台已关', consoleNotRunning: '控制台没开',
     restoreConfirmHint: '确认恢复？会用备份覆盖 profile 里的 Cookies。',
     confirmRestore: '恢复登录态',
     stripIdle: '三月七 · 空闲', stripRun: '跑',
@@ -84,9 +95,16 @@ const WORDS = {
     picked: 'Selected: ',
     start: 'Run', stop: 'Stop', logs: 'Log', maint: 'Maint',
     refresh: 'Refresh', home: 'Back', web: 'Web console', locked: 'locked', task: 'task',
+    repoUpstream: 'Upstream · March7thAssistant', repoOurs: 'This repo · dsh-go-march7th',
+    repoNote: 'Upstream and this repo are GPL-3.0; orchestration only, no upstream code.',
+    askAi: 'Not sure? Ask the AI in chat; it follows the repo usage guide.',
+    loginGuideTitle: 'First login / lost session',
+    loginGuideSub: 'Tap to put "Guide my login" in the composer; the AI walks you through, step by step.',
+    loginGuideDone: 'Placed in composer; send it',
+    loginGuideCmd: 'Guide my login',
     loading: 'Task list not loaded yet. Tap Refresh.',
-    noRepo: 'dsh-march7th repo not found. Set M7A_DIR or clone to ~/workspace/dsh-march7th.',
-    noRepoShort: 'dsh-march7th repo not found',
+    noRepo: 'dsh-go-march7th repo not found. Set M7A_DIR or clone to ~/workspace/dsh-go-march7th.',
+    noRepoShort: 'dsh-go-march7th repo not found',
     logTitle: 'Run log', logHint: 'Latest log; refreshes every 15s while running.',
     latestLog: 'Log: ', emptyLog: 'No log yet.',
     maintTitle: 'Maintenance',
@@ -97,7 +115,7 @@ const WORDS = {
     c4: 'C4 Deep cleanup', c4d: 'Adds browser cache, ~40-50MB',
     loginHint: 'Login state: scanning a QR is expensive; restore the backup if lost.',
     snap: 'Snapshot login', snapd: 'Copy cookies etc. to backup',
-    restore: 'Restore login', restored: 'Write backup back to profile',
+    restore: 'Restore login', restored: 'Write backup back to profile (overwrites)',
     storageRow: 'Disk', loginRow: 'Login', backupRow: 'Backup',
     running: 'Running', idle: 'Idle', readFail: 'panel unreadable',
     none: 'No runs yet',
@@ -108,9 +126,9 @@ const WORDS = {
     loggedOut: 'not logged in', unknown: 'unreadable',
     shots: 'shots', cache: 'cache', backupOk: 'yes', backupNone: 'none',
     hintConsent: 'Stopped at a consent dialog: only you can accept it.',
-    hintLogin: 'Login expired: tap Open console, scan, then Refresh.',
+    hintLogin: 'Login expired: open the console and tap Login QR on the View tab, or ask the AI for the QR.',
     hintSnapshot: 'Logged in: snapshot the login in Maintenance so it survives next time.',
-    hintFirstRun: 'First run? Try 18 UI self-check: if the browser opens, the chain works.',
+    hintFirstRun: 'First run? Try 17 UI self-check: if the browser opens, the chain works.',
     hintFail: 'Last run did not start; open Log.',
     noTask: 'No such task', selected: 'Selected ', pickFirst: 'Pick a task first',
     busy: 'A task is already running', startFail: 'Cannot start: ',
@@ -120,9 +138,12 @@ const WORDS = {
     opFail: 'Failed: ', snapshotting: 'Snapshotting', restoring: 'Restoring',
     snapDone: 'Login snapshot saved', restoreDone: 'Login restored',
     restoreBusy: 'Cannot restore while running',
-    webOpened: 'Console open: browse 127.0.0.1:8099',
+    webOpened: 'Started; copied 127.0.0.1:8099',
     webFail: 'Cannot start console',
-    closeBrowser: 'Close browser', closedBrowser: 'Browser asked to quit',
+    webD: 'Start the 8099 console (login QR / live view); URL copied',
+    stopConsole: 'Close console', stopConsoleD: 'Stop the 8099 web console; tasks unaffected',
+    closeBrowser: 'Close cloud browser', closeBrowserD: 'Closes the cloud-game Chrome only; console stays; blocked while running',
+    closedBrowser: 'Browser asked to quit',
     noBrowser: 'No tagged browser open', browserBusy: 'Task running; cannot close',
     statusRow: 'Status',
     needSetup: 'Not set up', stripSetup: 'March7th · not set up',
@@ -144,7 +165,8 @@ const WORDS = {
     copyCmd: 'Put fix command in composer', copied: 'Command placed in composer',
     checking: 'Checking', cancel: 'Cancel', cancelled: 'Cancelled',
     nothingToDo: 'Pick a cleanup or restore first',
-    webAlready: 'Console is already open',
+    webAlready: 'Running; copied 127.0.0.1:8099',
+    consoleStopped: 'Console closed', consoleNotRunning: 'Console is not running',
     restoreConfirmHint: 'Confirm restore? This overwrites profile cookies.',
     confirmRestore: 'Restore',
     stripIdle: 'March7th · idle', stripRun: 'Run ',
@@ -158,6 +180,8 @@ export function words(caps) {
 }
 
 const kv = (label, value) => ({ label, value: { $: value } })
+/** 带颜色的 kv：tone 也是数据绑定，没登录显示红。 */
+const kvt = (label, value, tone) => ({ label, value: { $: value }, tone: { $: tone } })
 
 /** 主控台：状态 + 任务表 + 四个按钮。任务表在打开时已经读到。
  *  配置不全时换成「还差什么」向导——新用户装完插件第一步就在这儿。 */
@@ -173,6 +197,7 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
         { type: 'text', text: `${w.setupKeys}${缺.join('、') || '—'}`, tone: 'muted' },
         { type: 'text', text: w.setupHint2, tone: 'muted' },
         { type: 'text', text: w.setupCmd },
+        { type: 'text', text: w.askAi, tone: 'muted' },
         { type: 'list', items: { $: 'data.doctorRows' } },
         {
           type: 'actions',
@@ -189,7 +214,7 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
     {
       type: 'keyValue',
       items: [kv(w.status, 'data.statusText'), kv(w.last, 'data.lastText'),
-        kv(w.login, 'data.loginText'), kv(w.storage, 'data.storageText')],
+        kvt(w.login, 'data.loginText', 'data.loginTone'), kv(w.storage, 'data.storageText')],
     },
     { type: 'text', text: { $: 'data.hintText' }, tone: 'muted' },
     { type: 'text', text: { $: 'data.selectedLabel' }, tone: 'muted' },
@@ -217,8 +242,23 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
       { label: w.maint, action: 'maint' },
     ],
   })
-  // 扫码要去控制台；按钮放这一行，省得新用户去维护面板里找。
+  // 扫码要去控制台；点一下就起服务，并把地址复制到剪贴板（自动开浏览器做不到）。
   children.push({ type: 'actions', items: [{ label: w.web, action: 'console' }] })
+  // 初次登录：把「带我登录」放进输入框，剩下的由 AI 一步一步带（每步确认）。
+  children.push({
+    type: 'list',
+    items: [{ title: w.loginGuideTitle, subtitle: w.loginGuideSub, action: 'login:guide' }],
+  })
+  // 仓库声明：上游是别人写的，本项目只做启动编排。点一行去 GitHub。
+  children.push({
+    type: 'list',
+    items: [
+      { title: w.repoUpstream, subtitle: 'github.com/moesnow/March7thAssistant', trailing: '↗', action: 'repo:upstream' },
+      { title: w.repoOurs, subtitle: 'github.com/Yves11923331/dsh-go-march7th', trailing: '↗', action: 'repo:ours' },
+    ],
+  })
+  children.push({ type: 'text', text: w.repoNote, tone: 'muted' })
+  children.push({ type: 'text', text: w.askAi, tone: 'muted' })
   return { type: 'stack', title: w.title, children }
 }
 
@@ -246,7 +286,7 @@ export function maintView(caps, armed = null) {
     {
       type: 'keyValue',
       items: [kv(w.statusRow, 'data.statusText'), kv(w.storageRow, 'data.storageText'),
-        kv(w.loginRow, 'data.loginText'), kv(w.backupRow, 'data.backupText')],
+        kvt(w.loginRow, 'data.loginText', 'data.loginTone'), kv(w.backupRow, 'data.backupText')],
     },
     { type: 'list', items: [{ title: w.doctor, subtitle: w.doctorD, action: 'doctor' }] },
     { type: 'text', text: w.cleanHint, tone: 'muted' },
@@ -310,9 +350,16 @@ export function maintView(caps, armed = null) {
     children.push({ type: 'confirm', id: 'do:restore', confirmLabel: w.confirmRestore, cancelLabel: w.cancel })
   }
   children.push({
+    type: 'list',
+    items: [
+      { title: w.web, subtitle: w.webD, action: 'console' },
+      { title: w.stopConsole, subtitle: w.stopConsoleD, action: 'console:stop' },
+      { title: w.closeBrowser, subtitle: w.closeBrowserD, action: 'browser:close' },
+    ],
+  })
+  children.push({
     type: 'actions',
-    items: [{ label: w.refresh, action: 'refresh' }, { label: w.web, action: 'console' },
-      { label: w.closeBrowser, action: 'browser:close' }, { label: w.home, action: 'home' }],
+    items: [{ label: w.refresh, action: 'refresh' }, { label: w.home, action: 'home' }],
   })
   return { type: 'stack', title: w.maintTitle, children }
 }

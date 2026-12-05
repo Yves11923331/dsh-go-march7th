@@ -26,6 +26,11 @@ let 点过开始 = 0
 let 体检行 = []
 const 启动窗口 = 15_000
 const 确认时限 = 120_000
+/** 网页控制台地址；固定 8099（控制台.py 的默认端口）。 */
+const CONSOLE_URL = 'http://127.0.0.1:8099/'
+/** 两个仓库：上游是三月七小助手，本项目只做启动编排。 */
+const REPO_UPSTREAM = 'https://github.com/moesnow/March7thAssistant'
+const REPO_OURS = 'https://github.com/Yves11923331/dsh-go-march7th'
 
 
 function 语言(event) {
@@ -49,7 +54,7 @@ function 确认中(scope) {
 
 /** 主控台 / 维护 / 日志 共用的三段文字。 */
 function 文本组(s) {
-  return { storageText: s.storageText, loginText: s.loginText, backupText: s.backupText }
+  return { storageText: s.storageText, loginText: s.loginText, loginTone: s.loginTone, backupText: s.backupText }
 }
 
 async function 控制台数据(scope, caps) {
@@ -176,18 +181,40 @@ export function apply(ctx) {
       home: () => ({ open: 'panel:console' }),
       logs: () => ({ open: 'panel:logs' }),
       maint: () => ({ open: 'panel:maint' }),
+      // 网页控制台：桥只允许 https 链接，本地 http 打不开浏览器；
+      // 所以「开控制台」= 确保服务在跑 + 把地址复制到剪贴板，用户粘贴即可。
       console: (scope, event) => {
         const w = 语言(event)
         const repo = findRepo()
         if (!repo) return { toast: 截(w.noRepoShort, 40) }
-        if (consolePid()) return { toast: 截(w.webAlready, 40) }
+        if (consolePid()) return { copy: CONSOLE_URL, toast: 截(w.webAlready, 40) }
         try {
           launchConsole({ repo: repo.dir, py: repo.py, logPath: path.join(RUNS, 'console.log') })
         } catch {
           return { toast: 截(w.webFail, 40) }
         }
-        return { toast: 截(w.webOpened, 40) }
+        return { copy: CONSOLE_URL, toast: 截(w.webOpened, 40) }
       },
+      // 关控制台：停 8099 网页控制台（不影响正在跑的任务）。
+      'console:stop': (scope, event) => {
+        const w = 语言(event)
+        const pid = consolePid()
+        if (!pid) return { toast: 截(w.consoleNotRunning, 40) }
+        try {
+          process.kill(pid, 'SIGTERM')
+        } catch {
+          return { toast: 截(w.webFail, 40) }
+        }
+        return { toast: 截(w.consoleStopped, 40) }
+      },
+      // 初次登录：把引导指令放进输入框（发不发送由用户决定）。
+      'login:guide': (scope, event) => {
+        const w = 语言(event)
+        return { insert: w.loginGuideCmd, toast: 截(w.loginGuideDone, 40) }
+      },
+      // 仓库声明：点一行去 GitHub（https，桥允许；App 会先确认）。
+      'repo:upstream': () => ({ link: REPO_UPSTREAM }),
+      'repo:ours': () => ({ link: REPO_OURS }),
       // 关浏览器也要先问 flock：跑任务时关掉会毁掉这次会话（cookie 也来不及落盘）。
       'browser:close': (scope, event) => {
         const w = 语言(event)

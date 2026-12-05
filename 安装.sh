@@ -18,7 +18,7 @@ CN=0
 SPEED=0
 PREFLIGHT=1
 MIRROR=""
-VENV="${DSH_VENV:-$HOME/.venv-dsh-march7th}"
+VENV="${DSH_VENV:-$HOME/.venv-dsh-go-march7th}"
 
 while [ $# -gt 0 ]; do
   case "$1" in

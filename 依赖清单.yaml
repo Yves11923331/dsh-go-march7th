@@ -5,7 +5,7 @@
 # 换机器、换架构时改这里，不改代码。
 
 meta:
-  name: dsh-march7th
+  name: dsh-go-march7th
   upstream: https://github.com/moesnow/March7thAssistant
   note: 本清单描述"目标状态"，安装动作由执行者（人或 AI）按 AGENTS.md 完成。
 

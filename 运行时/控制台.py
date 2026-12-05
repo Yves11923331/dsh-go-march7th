@@ -95,6 +95,19 @@ def one_frame():
 
 
 # ---------- 任务 ----------
+def 登录二维码():
+    """导出当前登录框的二维码；没有登录框/浏览器返回 None。"""
+    try:
+        r = subprocess.run([sys.executable, str(HERE / "扫码登录.py")],
+                           capture_output=True, text=True, timeout=25)
+        if r.returncode != 0:
+            return None
+        p = LOG_DIR / "登录二维码.png"
+        return p.read_bytes() if p.is_file() else None
+    except Exception:
+        return None
+
+
 def run_task(序号, dry):
     with state_lock:
         if state["running"]:
@@ -257,6 +270,14 @@ li.disabled .tname,li.disabled .tmeta{color:var(--muted);opacity:.6}
   overflow:hidden;line-height:0}
 #screen img{width:100%;height:auto;display:block}
 #vcap{font-size:12px;color:var(--muted);padding:8px 2px;display:flex;gap:6px;align-items:center}
+#qrbar{display:flex;gap:8px;align-items:center;padding:2px 0 8px}
+.qrbtn{background:var(--panel);color:var(--fg);border:1px solid var(--line);
+  border-radius:9px;padding:9px 14px;font:14px/1 inherit;cursor:pointer}
+.qrbtn:active{background:var(--line)}
+#qrwrap{display:flex;flex-direction:column;gap:6px;padding:4px 0 10px;align-items:center}
+#qrimg{width:100%;max-width:340px;background:#fff;border-radius:12px;padding:10px;
+  image-rendering:pixelated;display:block}
+#qrtxt{font-size:12px;color:var(--muted);text-align:center}
 .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block}
 .hint{color:var(--muted);font-size:13px;text-align:center;padding:20px}
 ul.files{list-style:none;margin:0;padding:0;overflow:auto;flex:1}
@@ -279,9 +300,9 @@ function paint(line){
 
 PAGE = """<!doctype html><html lang="zh" data-theme="dark"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>dsh-march7th</title>__STYLE__
+<title>dsh-go-march7th</title>__STYLE__
 <header>
-  <h1>dsh-march7th</h1>
+  <h1>dsh-go-march7th</h1>
   <button class="iconbtn" onclick="toggleTheme()" id="themeBtn" title="切换主题">◐</button>
 </header>
 <nav>
@@ -302,6 +323,10 @@ PAGE = """<!doctype html><html lang="zh" data-theme="dark"><meta charset="utf-8"
     <pre id="term"></pre>
   </section>
   <section class="view" id="v-view">
+    <div id="qrbar"><button class="qrbtn" onclick="loadQr()">登录二维码</button>
+      <span id="qrtxt2" class="muted" style="font-size:12px">登录失效时点这里；画面只读</span></div>
+    <div id="qrwrap" hidden><img id="qrimg" alt="登录二维码">
+      <div id="qrtxt">用米游社 App 扫这张；过期会自动刷新</div></div>
     <div id="screen"><div class="hint" id="vhint">连接游戏画面…</div></div>
     <div id="vcap"><span class="dot"></span><span id="vcaptxt">实时画面 · 约 2 帧/秒</span></div>
   </section>
@@ -334,7 +359,7 @@ function show(v){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));
   document.querySelectorAll('.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));
   if(v==='view') startScreen();
-  else if(screenOn) stopScreen();
+  else { if(screenOn) stopScreen(); hideQr(); }
   history.replaceState(null,'','#'+v);
 }
 function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
@@ -353,9 +378,9 @@ async function poll(){
         (s.external?'后台 · ':'') + Math.round(s.elapsed) + ' 秒';
       document.getElementById('stop').hidden = !!s.external;   // 外部的停不了
 
-      document.title = '⏺ ' + (s.task||'运行中') + ' · dsh-march7th';
+      document.title = '⏺ ' + (s.task||'运行中') + ' · dsh-go-march7th';
     }else{
-      document.title = 'dsh-march7th';
+      document.title = 'dsh-go-march7th';
     }
     const bar=document.getElementById('bar');
     bar.innerHTML = 在跑 ? ''
@@ -384,6 +409,27 @@ async function stopIt(){
   await fetch('/stop?t='+TOKEN,{method:'POST'}); poll();
 }
 
+// —— 登录二维码 ——
+let qrTimer=null;
+function hideQr(){
+  const box=document.getElementById('qrwrap');
+  if(box) box.hidden=true;
+  if(qrTimer){ clearInterval(qrTimer); qrTimer=null; }
+  const scr=document.getElementById('screen'); if(scr) scr.hidden=false;
+}
+function loadQr(){
+  if(screenOn) stopScreen();
+  const box=document.getElementById('qrwrap'), img=document.getElementById('qrimg'),
+        scr=document.getElementById('screen');
+  box.hidden=false; scr.hidden=true;
+  img.src='/qr?t='+TOKEN+'&_'+Date.now();
+  clearInterval(qrTimer);
+  qrTimer=setInterval(()=>{ img.src='/qr?t='+TOKEN+'&_'+Date.now(); },15000);
+}
+function startScreen(){
+  hideQr();
+}
+
 // —— 画面（MJPEG 推流） ——
 let screenOn=false;
 function startScreen(){
@@ -404,8 +450,8 @@ poll(); setInterval(poll,2000); fromHash();
 
 LOGS_PAGE = """<!doctype html><html lang="zh" data-theme="dark"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>日志 · dsh-march7th</title>__STYLE__
-<header><h1><a href="/" style="color:inherit;text-decoration:none">‹ dsh-march7th</a></h1>
+<title>日志 · dsh-go-march7th</title>__STYLE__
+<header><h1><a href="/" style="color:inherit;text-decoration:none">‹ dsh-go-march7th</a></h1>
 <button class="iconbtn" onclick="toggleTheme()">◐</button></header>
 <main><ul class="files">__ITEMS__</ul></main>
 <script>
@@ -529,6 +575,14 @@ class Handler(BaseHTTPRequestHandler):
             if q.get("t", [""])[0] != TOKEN:
                 return self._send(403, "token 不对", "text/plain; charset=utf-8")
             self._stream()
+        elif path == "/qr":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if q.get("t", [""])[0] != TOKEN:
+                return self._send(403, b"", "text/plain; charset=utf-8")
+            data = 登录二维码()
+            if not data:
+                return self._send(503, b"", "image/png")
+            self._send(200, data, "image/png")
         elif path == "/frame.jpg":
             data = one_frame()
             if not data:

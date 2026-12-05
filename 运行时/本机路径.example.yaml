@@ -5,7 +5,7 @@
 chromium: /path/to/chrome-linux-arm64/chrome
 chromedriver: /path/to/chromedriver-linux-arm64/chromedriver
 浏览器profile: /path/to/March7thAssistant/userdata/browser/Chrome
-登录态备份: /path/to/dsh-march7th/.session-backup
+登录态备份: /path/to/dsh-go-march7th/.session-backup
 三月七目录: /path/to/March7thAssistant
 
 # 截图/日志体积上限（MB），超过就从最旧的开始删

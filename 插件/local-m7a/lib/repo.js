@@ -13,12 +13,15 @@ export const TASKS_FILE = path.join(RUNS, 'tasks.json')
 
 const 仓库候选 = [
   () => process.env.M7A_DIR,
+  () => '/root/workspace/dsh-go-march7th',
+  () => path.join(homedir(), 'workspace', 'dsh-go-march7th'),
+  // 旧目录名，改名过渡期还能找到
   () => '/root/workspace/dsh-march7th',
   () => path.join(homedir(), 'workspace', 'dsh-march7th'),
   () => process.cwd(),
 ]
 
-/** 找 dsh-march7th 仓库；找到后连带选一个能用的 Python。 */
+/** 找 dsh-go-march7th 仓库；找到后连带选一个能用的 Python。 */
 export function findRepo() {
   for (const 取 of 仓库候选) {
     let dir
@@ -38,6 +41,7 @@ function pythonFor(dir) {
   const 候选 = [
     process.env.M7A_PYTHON,
     path.join(dir, '.venv', 'bin', 'python3'),
+    path.join(homedir(), '.venv-dsh-go-march7th', 'bin', 'python3'),
     path.join(homedir(), '.venv-dsh-march7th', 'bin', 'python3'),
   ]
   for (const py of 候选) {

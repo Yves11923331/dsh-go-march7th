@@ -41,8 +41,6 @@ SELF = Path(__file__).resolve().name
      re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"), True),
     ("URL 里带账号密码",
      re.compile(r"https?://[^/\s:@]+:[^/\s@]+@"), True),
-    ("宿主品牌残留",
-     re.compile(r"DSH[-\s]?GO\b|DSHA\b|dsh-go\b", re.I), True),
     ("个人绝对路径（提醒，不一定错）",
      re.compile(r"/root/(?!\.cache/ms-playwright/)[A-Za-z]"), False),
 ]

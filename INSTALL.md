@@ -6,7 +6,7 @@
 ## 一条命令
 
 ```bash
-git clone https://github.com/Yves11923331/dsh-march7th.git && cd dsh-march7th
+git clone https://github.com/Yves11923331/dsh-go-march7th.git && cd dsh-go-march7th
 bash 安装.sh
 ```
 
@@ -19,7 +19,7 @@ bash 安装.sh
 |---|---|---|
 | 0 | 检查 python ≥ 3.12 | 装 python3 |
 | 1 | 补 git / pip / venv / unzip | `apt-get install` |
-| 2 | 建 venv `~/.venv-dsh-march7th`，装 ruamel.yaml | 加 `--mirror` 换源 |
+| 2 | 建 venv `~/.venv-dsh-go-march7th`，装 ruamel.yaml | 加 `--mirror` 换源 |
 | 3 | `体检.py --修复`：pip 依赖 / chromium / chromedriver / 三月七 / 云游戏后端 | 看「[修复]」哪一行红 |
 | 4 | 同上，自动下载浏览器（约 150MB） | 断网重跑，会续 |
 | 5 | 同上，clone 上游 + 生成 `本机路径.yaml` | 换目录见下 |
@@ -78,9 +78,9 @@ bash 安装.sh --venv ~/别的目录    # 换个 venv 位置
 ## 装完三步
 
 ```bash
-source ~/.venv-dsh-march7th/bin/activate     # 每次新终端都要来一次
+source ~/.venv-dsh-go-march7th/bin/activate     # 每次新终端都要来一次
 python3 运行时/跑任务.py --列表
-python3 运行时/跑任务.py 日常                  # 第一次会停在扫码，见 README「跑第一个任务」
+python3 运行时/跑任务.py 日常                  # 第一次会停在扫码，见 README「三步跑起来」
 ```
 
 > 之后所有 `python3 运行时/…` 都在**同一个 venv** 里跑，否则会找不到依赖。

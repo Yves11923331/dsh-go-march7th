@@ -206,6 +206,8 @@ export function 状态(snap, w) {
       : w.none,
     hintText: 建议文案(snap, { w, running, hintKind, last }),
     loginText: 登录文案(snap, w),
+    // 登录态用颜色说话：没登录红、读不出来黄、已登录不上色。
+    loginTone: snap?.login?.profile === true ? '' : (snap?.login?.profile === false ? 'bad' : 'warn'),
     storageText: 存储文案(snap, w),
     backupText: snap?.login?.backup_exists ? w.backupOk : w.backupNone,
     logName: snap?.log?.name ?? '',

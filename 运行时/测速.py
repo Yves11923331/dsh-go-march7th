@@ -80,7 +80,7 @@ def 测速(url, 上限, 超时=5, 带范围=True):
 
     有些服务器不认 Range（返回 416/400），这时去掉 Range 再试一次。
     """
-    headers = {"User-Agent": "dsh-march7th-speedtest"}
+    headers = {"User-Agent": "dsh-go-march7th-speedtest"}
     if 带范围:
         headers["Range"] = f"bytes=0-{上限 - 1}"
     t0 = time.monotonic()
