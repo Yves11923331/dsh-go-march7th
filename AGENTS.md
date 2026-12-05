@@ -172,9 +172,8 @@ python3 运行时/体检.py --driver <chromedriver 路径>
 | 任务 | 原因 |
 |---|---|
 | 模拟宇宙 / 锄大地 | m7a 对这两个强制**有窗口模式**（`visible_cloud_tasks`），容器没显示服务，chrome 直接退出 |
-| 差分宇宙 / 不可知域 | 游戏里没解锁 |
 
-前两个：小助手源码里写死 `sys.platform != 'win32'` 就直接返回（`tasks/daily/fight.py`、`tasks/weekly/universe.py`）；装 Xvfb 能把浏览器拉起来，但任务一进就退，所以本环境跑不了。Xvfb 代码保留，等上游放开平台限制才用。
+这两个任务：小助手源码里写死 `sys.platform != 'win32'` 就直接返回（`tasks/daily/fight.py`、`tasks/weekly/universe.py`）；装 Xvfb 能把浏览器拉起来，但任务一进就退，所以本环境跑不了。Xvfb 代码保留，等上游放开平台限制才用。
 
 ## 报告节奏（用户自己选，不要写死）
 
