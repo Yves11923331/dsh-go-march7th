@@ -5,6 +5,7 @@
 //   状态条、主控台、维护都吃同一份 状态()，动作之后再 唤醒() 让状态条立刻变，
 //   破坏性操作（清理 / 恢复登录态）改成两步确认。
 import path from 'node:path'
+import { randomBytes } from 'node:crypto'
 import {
   RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readLockPid, run, stopConsole,
 } from './repo.js'
@@ -59,6 +60,24 @@ function 确认中(scope) {
 /** 主控台 / 维护 / 日志 共用的三段文字。 */
 function 文本组(s) {
   return { storageText: s.storageText, loginText: s.loginText, loginTone: s.loginTone, backupText: s.backupText }
+}
+
+async function 控制台就绪(token, 限时 = 6_000) {
+  // 进程起来不等于端口在听：控制台要先 import 画面/Playwright，慢的时候两三秒。
+  // 用一次带访问码的 HTTP 请求确认真的能打开，再复制地址。
+  const 到 = Date.now() + 限时
+  while (Date.now() < 到) {
+    try {
+      const r = await fetch(`${CONSOLE_URL}?t=${encodeURIComponent(token)}`, {
+        signal: AbortSignal.timeout(500),
+      })
+      if (r.ok) return true
+    } catch {
+      // 还没监听
+    }
+    await new Promise((r) => { setTimeout(r, 150) })
+  }
+  return false
 }
 
 function 控制台在跑() {
@@ -193,6 +212,40 @@ export function apply(ctx) {
       return { refresh: true }
     }
 
+    // 起控制台（不起就只复制地址）；hash 用来直接落到某一页，比如 #login。
+    const 开控制台 = (scope, event, hash) => {
+      const w = 语言(event)
+      const repo = findRepo()
+      if (!repo) return { toast: 截(w.noRepoShort, 40) }
+      控制台启动中 = true
+      控制台期望 = true
+      控制台期望到 = Date.now() + 10_000
+      const token = randomBytes(18).toString('base64url')
+      return {
+        pending: { label: 截(w.consoleStarting, 16), timeoutMs: 10_000 },
+        result: async () => {
+          控制台启动中 = false
+          try {
+            launchConsole({ repo: repo.dir, py: repo.py, logPath: path.join(RUNS, 'console.log'), token })
+          } catch {
+            控制台期望 = null
+            return { toast: 截(w.webFail, 40), patch: 控制台字段(w, false) }
+          }
+          // 进程起来不等于端口在听；等它真的能打开再复制地址。
+          if (!await 控制台就绪(token)) {
+            控制台期望 = null
+            stopConsole()
+            return { toast: 截(w.webFail, 40), patch: 控制台字段(w, false) }
+          }
+          return {
+            copy: `${CONSOLE_URL}?t=${encodeURIComponent(token)}${hash || ''}`,
+            toast: 截(hash ? w.loginOpened : w.webOpened, 40),
+            patch: 控制台字段(w, true),
+          }
+        },
+      }
+    }
+
     const 共用 = {
       refresh: () => {
         作废()
@@ -207,8 +260,6 @@ export function apply(ctx) {
         const w = 语言(event)
         if (控制台启动中 && Date.now() < 控制台期望到) return { toast: 截(w.consoleBusy, 40) }
         控制台启动中 = false
-        const repo = findRepo()
-        if (!repo) return { toast: 截(w.noRepoShort, 40) }
         if (consolePid()) {
           const n = stopConsole()
           控制台期望 = false
@@ -218,34 +269,17 @@ export function apply(ctx) {
             patch: 控制台字段(w, false),
           }
         }
-        控制台启动中 = true
-        控制台期望 = true
-        控制台期望到 = Date.now() + 10_000
-        return {
-          pending: { label: 截(w.consoleStarting, 16), timeoutMs: 10_000 },
-          result: async () => {
-            控制台启动中 = false
-            try {
-              launchConsole({ repo: repo.dir, py: repo.py, logPath: path.join(RUNS, 'console.log') })
-            } catch {
-              控制台期望 = null
-              return { toast: 截(w.webFail, 40), patch: 控制台字段(w, false) }
-            }
-            // exec 之后 cmdline 才变成 python，给它最多 2.5 秒；起不来就别报成功。
-            for (let i = 0; i < 25 && !consolePid(); i += 1) {
-              await new Promise((r) => { setTimeout(r, 100) })
-            }
-            if (!consolePid()) {
-              控制台期望 = null
-              return { toast: 截(w.webFail, 40), patch: 控制台字段(w, false) }
-            }
-            return {
-              copy: CONSOLE_URL,
-              toast: 截(w.webOpened, 40),
-              patch: 控制台字段(w, true),
-            }
-          },
+        return 开控制台(scope, event, '')
+      },
+      // 登录页直达：QR、手机号/验证码、点图都在那一页，凭证不进对话。
+      'console:login': (scope, event) => {
+        const w = 语言(event)
+        if (控制台启动中 && Date.now() < 控制台期望到) return { toast: 截(w.consoleBusy, 40) }
+        控制台启动中 = false
+        if (consolePid()) {
+          return { toast: 截(w.consoleAlready, 40), patch: 控制台字段(w, true) }
         }
+        return 开控制台(scope, event, '#login')
       },
       // 初次登录：把引导指令放进输入框（发不发送由用户决定）。
       'login:guide': (scope, event) => {

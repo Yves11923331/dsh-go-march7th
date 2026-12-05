@@ -125,6 +125,10 @@ def 存图(src, 路径):
     except Exception:
         with open(路径, "wb") as f:
             f.write(raw)
+    try:  # 二维码等于一次登录凭据，只给当前用户读
+        os.chmod(路径, 0o600)
+    except OSError:
+        pass
     return 路径
 
 

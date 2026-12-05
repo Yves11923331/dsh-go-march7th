@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """控制台：手机浏览器里点按钮跑任务、看日志、看游戏画面。
 
-三个界面：
+四个界面：
   任务  点一下就跑，能停
   日志  终端风格，按内容着色（报错红、警告黄、成功绿）
   画面  实时看游戏（CDP 截图拼成 MJPEG 推流）
+  登录  二维码 / 手机号 + 短信验证码 / 人机验证点图（凭证只在本机，不进对话）
 
 为什么是网页：Android 上的 Linux 容器都没有保证能用的图形界面，但都能开浏览器。
 proot 共享 Android 网络命名空间，手机浏览器访问 127.0.0.1 就能打到这个服务。
+
+安全边界：默认只监听 127.0.0.1；所有页面、日志、截图和接口都要访问码（换一次 cookie）。
+登录二维码只在本地控制台显示，不要把二维码贴进对话、聊天记录或发到外部。
 
 用法:
     python3 运行时/控制台.py                 # 默认 127.0.0.1:8099
     python3 运行时/控制台.py --干跑           # 不真跑游戏，只验证界面
 """
 import argparse
-import base64
 import html as html_lib
 import json
 import os
@@ -41,6 +44,7 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 state = {"running": False, "task": None, "code": None, "started": None, "proc": None}
 state_lock = threading.Lock()
+COOKIE_NAME = "m7a_console"
 TOKEN = secrets.token_urlsafe(16)
 CDP_PORTS = (9222, 9223)
 
@@ -95,8 +99,20 @@ def one_frame():
 
 
 # ---------- 任务 ----------
+_qr_lock = threading.Lock()
+
+
 def 登录二维码():
-    """导出当前登录框的二维码；没有登录框/浏览器返回 None。"""
+    """导出当前登录框的二维码；没有登录框/浏览器返回 None。
+
+    串行化：页面每 15 秒刷一次图，脚本本身最长要 15 秒找码；并发调两个只会
+    互相抢浏览器，所以这里用锁排队，后来的等前一个出结果。
+    """
+    with _qr_lock:
+        return _登录二维码()
+
+
+def _登录二维码():
     try:
         r = subprocess.run([sys.executable, str(HERE / "扫码登录.py")],
                            capture_output=True, text=True, timeout=25)
@@ -106,6 +122,34 @@ def 登录二维码():
         return p.read_bytes() if p.is_file() else None
     except Exception:
         return None
+
+
+# ---------- 登录输入（实现在 运行时/登录输入.py，共用这套访问码）----------
+def 登录状态():
+    import 登录输入
+    try:
+        with 登录输入.会话() as s:
+            return 200, s.状态()
+    except 登录输入.无浏览器:
+        return 200, {"open": False, "error": "没找到运行中的浏览器（游戏还没开）"}
+    except 登录输入.无登录框:
+        return 200, {"open": False,
+                     "hint": "没检测到登录框：可能已经登录，或者游戏还没打开。"}
+    except Exception as e:  # noqa: BLE001
+        return 200, {"open": False, "error": f"读登录框失败：{e}"}
+
+
+def 登录动作(方法, *参数):
+    import 登录输入
+    try:
+        with 登录输入.会话() as s:
+            return 200, getattr(s, 方法)(*参数)
+    except 登录输入.无浏览器:
+        return 503, {"error": "没找到运行中的浏览器（游戏还没开）"}
+    except 登录输入.无登录框:
+        return 409, {"error": "登录框不在了，可能已经登录"}
+    except 登录输入.参数不对 as e:
+        return 400, {"error": str(e)}
 
 
 def run_task(序号, dry):
@@ -280,6 +324,21 @@ li.disabled .tname,li.disabled .tmeta{color:var(--muted);opacity:.6}
 #qrtxt{font-size:12px;color:var(--muted);text-align:center}
 .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block}
 .hint{color:var(--muted);font-size:13px;text-align:center;padding:20px}
+.small{font-size:12px}
+#lqrbar,#ltapbar{display:flex;gap:8px;align-items:center;padding:6px 0}
+#lfields{display:flex;flex-direction:column;gap:8px;padding:4px 0}
+.fld{display:flex;align-items:center;gap:8px}
+.flabel{font-size:12px;color:var(--muted);flex:none;max-width:38%;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.finput{flex:1;min-width:0;background:var(--term);color:var(--fg);border:1px solid var(--line);
+  border-radius:8px;padding:9px 10px;font:14px/1.2 ui-monospace,monospace}
+#lbtnrow{display:flex;flex-wrap:wrap;gap:8px;padding:6px 0}
+.chip{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:9px;
+  padding:8px 12px;font:13px/1 inherit;cursor:pointer}
+.chip:active{background:var(--line)}
+#tapimg{width:100%;display:block;border-radius:10px;border:1px solid var(--line);
+  touch-action:manipulation}
+#lmsg{padding:6px 2px;min-height:1.4em}
 ul.files{list-style:none;margin:0;padding:0;overflow:auto;flex:1}
 ul.files li{padding:12px 2px;border-bottom:1px solid var(--line)}
 ul.files a{color:var(--fg);text-decoration:none;font-weight:500}
@@ -309,6 +368,7 @@ PAGE = """<!doctype html><html lang="zh" data-theme="dark"><meta charset="utf-8"
   <button class="on" data-view="tasks" onclick="show('tasks')">任务</button>
   <button data-view="logs" onclick="show('logs')">日志</button>
   <button data-view="view" onclick="show('view')">画面</button>
+  <button data-view="login" onclick="show('login')">登录</button>
 </nav>
 <div id="pulse"><span class="b"></span><b id="pulseName">任务</b>
 <span id="pulseTime">运行中</span>
@@ -323,17 +383,29 @@ PAGE = """<!doctype html><html lang="zh" data-theme="dark"><meta charset="utf-8"
     <pre id="term"></pre>
   </section>
   <section class="view" id="v-view">
-    <div id="qrbar"><button class="qrbtn" onclick="loadQr()">登录二维码</button>
-      <span id="qrtxt2" class="muted" style="font-size:12px">登录失效时点这里；画面只读</span></div>
-    <div id="qrwrap" hidden><img id="qrimg" alt="登录二维码">
-      <div id="qrtxt">用米游社 App 扫这张；过期会自动刷新</div></div>
     <div id="screen"><div class="hint" id="vhint">连接游戏画面…</div></div>
     <div id="vcap"><span class="dot"></span><span id="vcaptxt">实时画面 · 约 2 帧/秒</span></div>
   </section>
+  <section class="view" id="v-login">
+    <div id="lstate" class="hint">正在读登录框…</div>
+    <div id="lqrbar"><button class="qrbtn" onclick="loadQr()">登录二维码</button>
+      <span class="muted small">要另一台设备的米游社扫；只在本地看，别贴进对话</span></div>
+    <div id="qrwrap" hidden><img id="qrimg" alt="登录二维码">
+      <div id="qrtxt">用米游社 App 扫这张；登录成功后自动收起</div></div>
+    <div id="lfields"></div>
+    <div id="lbtnrow"></div>
+    <div id="ltapbar"><button class="qrbtn" onclick="toggleTap()">人机验证点图</button>
+      <button class="qrbtn" onclick="toggleTap(true)">刷新点图</button>
+      <span class="muted small">人看人点，不做识别</span></div>
+    <div id="tapwrap" hidden><img id="tapimg" alt="登录页">
+      <div class="muted small">点图里的位置 = 点页面那个位置；点完等一下看结果。</div></div>
+    <div id="lmsg" class="muted small"></div>
+  </section>
 </main>
 <script>
-const TOKEN="__TOKEN__";
 __COLORIZE__
+// 访问码只用于换 cookie，换完从地址栏抹掉，避免被书签/截图带出去。
+(()=>{const u=new URL(location.href); if(u.searchParams.has('t')){u.searchParams.delete('t'); history.replaceState(null,'',u.pathname+u.hash);}})();
 
 // —— 主题 ——
 function applyTheme(t){
@@ -359,7 +431,8 @@ function show(v){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));
   document.querySelectorAll('.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));
   if(v==='view') startScreen();
-  else { if(screenOn) stopScreen(); hideQr(); }
+  else { if(screenOn) stopScreen(); if(v!=='login') hideQr(); }
+  if(v==='login') pollLogin();
   history.replaceState(null,'','#'+v);
 }
 function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
@@ -399,54 +472,165 @@ function renderLog(text){
 }
 async function go(n){
   if(!confirm('确定要跑这个任务？云游戏按时长计费。')) return;
-  const r=await fetch('/run?n='+n+'&t='+TOKEN,{method:'POST'});
+  const r=await fetch('/run?n='+n,{method:'POST'});
   if(!r.ok){ let m='失败'; try{m=(await r.json()).error||m}catch(e){}
     document.getElementById('bar').textContent='没能启动：'+m; show('tasks'); }
   poll();
 }
 async function stopIt(){
   if(!confirm('确定停止？会整组结束子进程。')) return;
-  await fetch('/stop?t='+TOKEN,{method:'POST'}); poll();
+  await fetch('/stop',{method:'POST'}); poll();
 }
 
-// —— 登录二维码 ——
-let qrTimer=null;
-function hideQr(){
+// —— 登录二维码：只在「登录」页出，登录成功后自动收起 ——
+let qrTimer=null, qrUntil=0;
+function setLoginMsg(t){ const el=document.getElementById('lmsg'); if(el) el.textContent=t||''; }
+let qrBusy=false;
+function hideQr(msg){
   const box=document.getElementById('qrwrap');
   if(box) box.hidden=true;
   if(qrTimer){ clearInterval(qrTimer); qrTimer=null; }
-  const scr=document.getElementById('screen'); if(scr) scr.hidden=false;
+  qrBusy=false;
+  qrUntil=0;
+  if(msg) setLoginMsg(msg);
+}
+function refreshQr(){
+  const img=document.getElementById('qrimg');
+  if(!img||qrBusy) return;
+  qrBusy=true;
+  img.onload=()=>{ qrBusy=false; };
+  img.onerror=()=>{ qrBusy=false; setLoginMsg('二维码暂时取不到：登录页可能变了，稍后再点一次。'); };
+  img.src='/qr?_'+Date.now();
 }
 function loadQr(){
-  if(screenOn) stopScreen();
-  const box=document.getElementById('qrwrap'), img=document.getElementById('qrimg'),
-        scr=document.getElementById('screen');
-  box.hidden=false; scr.hidden=true;
-  img.src='/qr?t='+TOKEN+'&_'+Date.now();
+  const box=document.getElementById('qrwrap'), img=document.getElementById('qrimg');
+  if(!box||!img) return;
+  box.hidden=false;
+  refreshQr();
   clearInterval(qrTimer);
-  qrTimer=setInterval(()=>{ img.src='/qr?t='+TOKEN+'&_'+Date.now(); },15000);
+  qrTimer=setInterval(refreshQr,15000);
+  qrUntil=Date.now()+10*60*1000;   // 兜底：人走开了也不会一直亮着
+  setLoginMsg('没扫会自动换新码；登录成功后自动收起。');
 }
-function startScreen(){
-  hideQr();
+
+// —— 登录输入：手机号/验证码/点图（凭证不经过对话） ——
+let tapOn=false;
+async function postJSON(url, body){
+  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(body)});
+  let d={}; try{ d=await r.json(); }catch(e){}
+  if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+  return d;
 }
+async function pollLogin(){
+  if(cur!=='login') return;
+  let s;
+  try{ s=await (await fetch('/login')).json(); }catch(e){ return; }
+  const st=document.getElementById('lstate');
+  if(!s.open){
+    if(!document.getElementById('qrwrap').hidden) hideQr('登录框已消失，应该已经登录了。');
+    st.textContent = s.error || s.hint || '没检测到登录框。';
+    document.getElementById('lfields').innerHTML='';
+    document.getElementById('lbtnrow').innerHTML='';
+    if(tapOn) toggleTap(false);
+    return;
+  }
+  st.textContent = s.hint || '';
+  const qrShown = !document.getElementById('qrwrap').hidden;
+  if(s.qr==='scanned'){ hideQr('已扫码，请在手机上点「确认登录」。'); return; }
+  if(qrShown && s.qr==='expired'){ setLoginMsg('二维码过期了，正在换新码…'); refreshQr(); }
+  if(qrUntil && Date.now()>qrUntil) hideQr('二维码已收起，需要再点一次。');
+  renderLogin(s);
+}
+function renderLogin(s){
+  const wrap=document.getElementById('lfields');
+  const key=JSON.stringify(s.inputs||[]);
+  if(wrap.dataset.key!==key){
+    wrap.dataset.key=key; wrap.innerHTML='';
+    (s.inputs||[]).forEach((x,i)=>{
+      const row=document.createElement('div'); row.className='fld';
+      const lb=document.createElement('span'); lb.className='flabel';
+      lb.textContent=(x.p||('输入框 '+(i+1)))+(x.v?' · 已填':'');
+      const ip=document.createElement('input'); ip.className='finput';
+      ip.type='text'; ip.maxLength=40; ip.autocomplete='off';
+      ip.inputMode=/^(tel|number)$/.test(x.t)?'tel':'text';
+      ip.placeholder=x.p||'输入内容';
+      const bt=document.createElement('button'); bt.className='chip'; bt.textContent='填入';
+      bt.onclick=()=>fillField(i, ip);
+      row.append(lb,ip,bt); wrap.appendChild(row);
+    });
+  }else{
+    (s.inputs||[]).forEach((x,i)=>{
+      const lb=wrap.children[i]&&wrap.children[i].querySelector('.flabel');
+      if(lb) lb.textContent=(x.p||('输入框 '+(i+1)))+(x.v?' · 已填':'');
+    });
+  }
+  const row=document.getElementById('lbtnrow');
+  const bkey=(s.buttons||[]).join('|');
+  if(row.dataset.key!==bkey){
+    row.dataset.key=bkey; row.innerHTML='';
+    (s.buttons||[]).forEach((t,i)=>{
+      const b=document.createElement('button'); b.className='chip'; b.textContent=t;
+      b.onclick=()=>clickBtn(i,t); row.appendChild(b);
+    });
+  }
+}
+async function fillField(i, ip){
+  const v=(ip.value||'').trim();
+  if(!v){ setLoginMsg('先填内容。'); return; }
+  try{
+    await postJSON('/login/fill',{i,v});
+    ip.value=''; ip.blur();
+    setLoginMsg('已填入（不回显内容）。');
+    pollLogin();
+  }catch(e){ setLoginMsg('没填进去：'+e.message); }
+}
+async function clickBtn(i, t){
+  if(/同意|接受|已知晓/.test(t) && !confirm('「'+t+'」是协议类按钮，确认是你本人同意？')) return;
+  try{ await postJSON('/login/click',{i}); setLoginMsg('已点「'+t+'」。'); pollLogin(); }
+  catch(e){ setLoginMsg('没点成：'+e.message); }
+}
+function toggleTap(force){
+  tapOn = force===undefined ? !tapOn : !!force;
+  document.getElementById('tapwrap').hidden=!tapOn;
+  if(tapOn) document.getElementById('tapimg').src='/login/shot?_'+Date.now();
+}
+document.getElementById('tapimg').addEventListener('click', async ev=>{
+  const im=ev.currentTarget, r=im.getBoundingClientRect();
+  if(!im.naturalWidth) return;
+  const x=Math.round((ev.clientX-r.left)/r.width*im.naturalWidth);
+  const y=Math.round((ev.clientY-r.top)/r.height*im.naturalHeight);
+  try{
+    await postJSON('/login/tap',{x,y});
+    setLoginMsg('点了 ('+x+','+y+')；再点「刷新点图」看结果。');
+  }catch(e){ setLoginMsg('没点成：'+e.message); }
+});
 
 // —— 画面（MJPEG 推流） ——
 let screenOn=false;
 function startScreen(){
+  hideQr();
   if(screenOn && screenImg) return; screenOn=true;
   const box=document.getElementById('screen');
   const img=new Image(); screenImg=img;
   img.onload=()=>{ if(screenImg!==img) return; box.innerHTML=''; box.appendChild(img); };
   img.onerror=()=>{ if(screenImg!==img) return;
-    setTimeout(()=>{ if(screenImg===img) img.src='/frame?t='+TOKEN+'&_' + Date.now(); }, 2000); };
-  img.src='/frame?t='+TOKEN+'&_'+Date.now();
+    setTimeout(()=>{ if(screenImg===img) img.src='/frame?_' + Date.now(); }, 2000); };
+  img.src='/frame?_'+Date.now();
 }
 
 // 支持 #logs / #view 直达（方便书签和截图）
-function fromHash(){ const h=location.hash.replace('#',''); if(['tasks','logs','view'].includes(h)) show(h); }
+function fromHash(){ const h=location.hash.replace('#',''); if(['tasks','logs','view','login'].includes(h)) show(h); }
 window.addEventListener('hashchange', fromHash);
-poll(); setInterval(poll,2000); fromHash();
+poll(); setInterval(poll,2000); setInterval(pollLogin,2500); fromHash();
 </script></html>"""
+
+NEED_TOKEN_PAGE = """<!doctype html><html lang="zh"><meta charset="utf-8">
+<title>需要访问码</title><body style="font:16px/1.7 system-ui;padding:24px;max-width:40em">
+<h1>需要访问码</h1>
+<p>请用启动时打印的完整地址打开（形如 <code>http://127.0.0.1:8099/?t=…</code>）。</p>
+<p style="color:#888">访问码只在启动它的终端/插件里；这个页面不会把它写进 URL 历史。</p>
+"""
 
 LOGS_PAGE = """<!doctype html><html lang="zh" data-theme="dark"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -526,24 +710,61 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; "
+                         "script-src 'unsafe-inline'; connect-src 'self'")
+        if getattr(self, "_auth_grant", False):
+            self.send_header("Set-Cookie", f"{COOKIE_NAME}={TOKEN}; Path=/; HttpOnly; SameSite=Strict")
+            self._auth_grant = False
         self.end_headers()
         self.wfile.write(data)
 
     def _cross_site(self):
-        """只放行「同源」的浏览器请求；命令行没有 Origin，靠 token 兜。"""
+        """只放行「同源」的浏览器请求；命令行没有 Origin，靠访问码/cookie 兜。"""
         origin = self.headers.get("Origin")
         if not origin or origin == "null":
             return False
         host = self.headers.get("Host", "")
         return origin not in (f"http://{host}", f"https://{host}")
 
+    def _body(self):
+        """登录输入用的小 JSON 体；限 4KB，防止拿这里当上传口。"""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ValueError("长度不对")
+        if n <= 0 or n > 4096:
+            raise ValueError("请求体为空或太大")
+        return json.loads(self.rfile.read(n).decode("utf-8"))
+
+    def _authed(self, q=None):
+        """访问码在 URL 上只用来换 cookie；之后所有页面、图片、日志和接口都认 cookie。"""
+        q = q if q is not None else urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        token = q.get("t", [""])[0]
+        if token and secrets.compare_digest(token, TOKEN):
+            return True
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == COOKIE_NAME and value and secrets.compare_digest(value, TOKEN):
+                return True
+        return False
+
     def do_GET(self):
-        path = urllib.parse.urlparse(self.path).path
+        url = urllib.parse.urlparse(self.path)
+        path = url.path
+        q = urllib.parse.parse_qs(url.query)
+        if not self._authed(q):
+            if path == "/":
+                return self._send(403, NEED_TOKEN_PAGE, "text/html; charset=utf-8")
+            return self._send(403, "需要访问码", "text/plain; charset=utf-8")
+        if q.get("t", [""])[0]:
+            self._auth_grant = True
         if path == "/":
             page = (PAGE.replace("__STYLE__", STYLE)
                         .replace("__COLORIZE__", COLORIZE)
-                        .replace("__ROWS__", render_rows())
-                        .replace("__TOKEN__", TOKEN))
+                        .replace("__ROWS__", render_rows()))
             self._send(200, page, "text/html; charset=utf-8")
         elif path == "/logs":
             items = "".join(
@@ -570,19 +791,24 @@ class Handler(BaseHTTPRequestHandler):
             if not _safe_log(name):
                 return self._send(404, "文件不存在")
             self._send(200, tail(n, LOG_DIR / name), "text/plain; charset=utf-8")
-        elif path == "/frame":
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            if q.get("t", [""])[0] != TOKEN:
-                return self._send(403, "token 不对", "text/plain; charset=utf-8")
-            self._stream()
         elif path == "/qr":
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            if q.get("t", [""])[0] != TOKEN:
-                return self._send(403, b"", "text/plain; charset=utf-8")
             data = 登录二维码()
             if not data:
                 return self._send(503, b"", "image/png")
             self._send(200, data, "image/png")
+        elif path == "/login":
+            code, obj = 登录状态()
+            self._send(code, json.dumps(obj, ensure_ascii=False))
+        elif path == "/login/shot":
+            import 登录输入
+            try:
+                with 登录输入.会话() as s:
+                    data, w, h = s.截图()
+                self._send(200, data, "image/png")
+            except Exception:  # noqa: BLE001
+                self._send(503, b"", "image/png")
+        elif path == "/frame":
+            self._stream()
         elif path == "/frame.jpg":
             data = one_frame()
             if not data:
@@ -648,8 +874,25 @@ class Handler(BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(url.query)
         if self._cross_site():
             return self._send(403, '{"error":"跨站请求被拒"}')
-        if q.get("t", [""])[0] != TOKEN:
-            return self._send(403, '{"error":"token 不对，刷新页面重来"}')
+        if not self._authed(q):
+            return self._send(403, '{"error":"需要访问码"}')
+        if q.get("t", [""])[0]:
+            self._auth_grant = True
+        if url.path in ("/login/fill", "/login/click", "/login/tap"):
+            try:
+                body = self._body()
+            except (ValueError, TypeError):
+                return self._send(400, '{"error":"请求体不对"}')
+            try:
+                if url.path == "/login/fill":
+                    code, obj = 登录动作("填", body.get("i"), body.get("v"))
+                elif url.path == "/login/click":
+                    code, obj = 登录动作("点", body.get("i"))
+                else:
+                    code, obj = 登录动作("点坐标", body.get("x"), body.get("y"))
+            except (ValueError, TypeError):
+                return self._send(400, '{"error":"参数不对"}')
+            return self._send(code, json.dumps(obj, ensure_ascii=False))
         if url.path == "/stop":
             ok = stop_task()
             return self._send(200, json.dumps(
@@ -672,13 +915,25 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global TOKEN
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8099)
+    ap.add_argument("--token", default="", help="访问码；插件启动时传入，手动启动留空自动生成")
     ap.add_argument("--干跑", action="store_true", help="不真跑游戏，只验证界面和轮询")
     args = ap.parse_args()
+    if args.token:
+        TOKEN = args.token
     Handler.dry = getattr(args, "干跑")
-    print(f"控制台：http://{args.host}:{args.port}/")
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print("警告：控制台不在回环地址上，能访问这个端口的人可能看到任务、日志和游戏画面；"
+              "访问码是唯一凭据。", flush=True)
+    shown = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    if args.token:
+        # 插件自己会复制完整地址；不要把访问码写进 runs/console.log
+        print(f"控制台：http://{shown}:{args.port}/（访问码由启动方提供）", flush=True)
+    else:
+        print(f"控制台：http://{shown}:{args.port}/?t={TOKEN}", flush=True)
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
 
 

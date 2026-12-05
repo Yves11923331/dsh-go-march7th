@@ -186,7 +186,7 @@ export function closeTaggedBrowsers() {
 }
 
 /** 起网页控制台（扫码用）；它自己会一直跑，和任务互不影响。 */
-export function launchConsole({ repo, py, logPath }) {
+export function launchConsole({ repo, py, logPath, token }) {
   mkdirSync(RUNS, { recursive: true })
   const script = path.join(repo, '运行时', '控制台.py')
   // 最后一步用 exec：bash 自己变成 python，开关关的时候拿到的是真进程，
@@ -194,7 +194,7 @@ export function launchConsole({ repo, py, logPath }) {
   const wrapper = [
     `exec >> ${q(logPath)} 2>&1`,
     `cd ${q(repo)}`,
-    `exec ${q(py)} ${q(script)}`,
+    `exec ${q(py)} ${q(script)}${token ? ` --token ${q(token)}` : ''}`,
   ].join('\n')
   const child = spawn('bash', ['-c', wrapper], {
     cwd: repo,
