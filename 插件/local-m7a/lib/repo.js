@@ -15,9 +15,6 @@ const 仓库候选 = [
   () => process.env.M7A_DIR,
   () => '/root/workspace/dsh-go-march7th',
   () => path.join(homedir(), 'workspace', 'dsh-go-march7th'),
-  // 旧目录名，改名过渡期还能找到
-  () => '/root/workspace/dsh-march7th',
-  () => path.join(homedir(), 'workspace', 'dsh-march7th'),
   () => process.cwd(),
 ]
 
@@ -42,7 +39,6 @@ function pythonFor(dir) {
     process.env.M7A_PYTHON,
     path.join(dir, '.venv', 'bin', 'python3'),
     path.join(homedir(), '.venv-dsh-go-march7th', 'bin', 'python3'),
-    path.join(homedir(), '.venv-dsh-march7th', 'bin', 'python3'),
   ]
   for (const py of 候选) {
     if (typeof py === 'string' && py !== '' && existsSync(py)) return py
@@ -193,10 +189,12 @@ export function closeTaggedBrowsers() {
 export function launchConsole({ repo, py, logPath }) {
   mkdirSync(RUNS, { recursive: true })
   const script = path.join(repo, '运行时', '控制台.py')
+  // 最后一步用 exec：bash 自己变成 python，开关关的时候拿到的是真进程，
+  // 不会只剩一个 bash 壳、python 还在后台占着 8099。
   const wrapper = [
     `exec >> ${q(logPath)} 2>&1`,
     `cd ${q(repo)}`,
-    `${q(py)} ${q(script)}`,
+    `exec ${q(py)} ${q(script)}`,
   ].join('\n')
   const child = spawn('bash', ['-c', wrapper], {
     cwd: repo,
@@ -229,16 +227,30 @@ export function pruneLogs() {
 }
 
 /** 网页控制台（控制台.py）的进程；重复点「开控制台」不该再起一个。 */
-export function consolePid() {
+export function consolePids() {
+  const hits = []
   try {
     for (const name of readdirSync('/proc')) {
       if (!/^\d+$/.test(name)) continue
       let cmd = ''
       try { cmd = readFileSync(`/proc/${name}/cmdline`, 'utf8').replaceAll('\0', ' ') } catch { continue }
-      if (cmd.includes('控制台.py')) return Number(name)
+      if (cmd.includes('控制台.py')) hits.push(Number(name))
     }
   } catch { /* /proc 读不了就当没开 */ }
-  return null
+  return hits
+}
+
+export function consolePid() {
+  return consolePids()[0] ?? null
+}
+
+/** 关控制台：把找到的进程都 SIGTERM（老版本起的可能同时有 bash 壳和 python）。 */
+export function stopConsole() {
+  let n = 0
+  for (const pid of consolePids()) {
+    try { process.kill(pid, 'SIGTERM'); n += 1 } catch { /* 已经退了 */ }
+  }
+  return n
 }
 
 export function tasksCache() {

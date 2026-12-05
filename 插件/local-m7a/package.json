@@ -1,6 +1,6 @@
 {
   "name": "local-m7a",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "license": "GPL-3.0-only",
   "description": "三月七控制台：在 dsh-go 原生面板里跑/看/停 运行时/跑任务.py，不经过模型。",

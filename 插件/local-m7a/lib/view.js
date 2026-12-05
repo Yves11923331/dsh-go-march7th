@@ -56,6 +56,7 @@ const WORDS = {
     webFail: '起不来控制台，看日志',
     webD: '起 8099 网页控制台（登录二维码 / 看画面），地址自动复制',
     stopConsole: '关控制台', stopConsoleD: '停掉 8099 网页控制台，不影响任务',
+    consoleStarting: '正在启动控制台', consoleBusy: '正在切换控制台',
     closeBrowser: '关云游戏浏览器', closeBrowserD: '只关云游戏 Chrome，不关控制台；任务在跑时不给关',
     closedBrowser: '已让浏览器退出（会落盘 cookie）',
     noBrowser: '没有开着的浏览器', browserBusy: '任务在跑，不能关浏览器',
@@ -79,7 +80,6 @@ const WORDS = {
     copyCmd: '把修复命令放进输入框', copied: '命令已放进输入框',
     checking: '检查中', cancel: '取消', cancelled: '已取消',
     nothingToDo: '先点上面的清理档位或恢复',
-    webAlready: '控制台在跑，已复制 127.0.0.1:8099',
     consoleStopped: '控制台已关', consoleNotRunning: '控制台没开',
     restoreConfirmHint: '确认恢复？会用备份覆盖 profile 里的 Cookies。',
     confirmRestore: '恢复登录态',
@@ -142,6 +142,7 @@ const WORDS = {
     webFail: 'Cannot start console',
     webD: 'Start the 8099 console (login QR / live view); URL copied',
     stopConsole: 'Close console', stopConsoleD: 'Stop the 8099 web console; tasks unaffected',
+    consoleStarting: 'Starting console', consoleBusy: 'Switching console',
     closeBrowser: 'Close cloud browser', closeBrowserD: 'Closes the cloud-game Chrome only; console stays; blocked while running',
     closedBrowser: 'Browser asked to quit',
     noBrowser: 'No tagged browser open', browserBusy: 'Task running; cannot close',
@@ -165,7 +166,6 @@ const WORDS = {
     copyCmd: 'Put fix command in composer', copied: 'Command placed in composer',
     checking: 'Checking', cancel: 'Cancel', cancelled: 'Cancelled',
     nothingToDo: 'Pick a cleanup or restore first',
-    webAlready: 'Running; copied 127.0.0.1:8099',
     consoleStopped: 'Console closed', consoleNotRunning: 'Console is not running',
     restoreConfirmHint: 'Confirm restore? This overwrites profile cookies.',
     confirmRestore: 'Restore',
@@ -242,8 +242,12 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
       { label: w.maint, action: 'maint' },
     ],
   })
-  // 扫码要去控制台；点一下就起服务，并把地址复制到剪贴板（自动开浏览器做不到）。
-  children.push({ type: 'actions', items: [{ label: w.web, action: 'console' }] })
+  // 扫码要去控制台；一个开关：没开就起服务并复制地址，开着再点就关掉。
+  // 按钮文字绑 data.*，状态变了不用重建视图。
+  children.push({
+    type: 'actions',
+    items: [{ label: { $: 'data.consoleLabel' }, action: 'console:toggle' }],
+  })
   // 初次登录：把「带我登录」放进输入框，剩下的由 AI 一步一步带（每步确认）。
   children.push({
     type: 'list',
@@ -349,11 +353,11 @@ export function maintView(caps, armed = null) {
     children.push({ type: 'callout', text: w.restoreConfirmHint, tone: 'warn' })
     children.push({ type: 'confirm', id: 'do:restore', confirmLabel: w.confirmRestore, cancelLabel: w.cancel })
   }
+  // 开/关控制台合成一个开关；关浏览器是另一件事，留在旁边。
   children.push({
     type: 'list',
     items: [
-      { title: w.web, subtitle: w.webD, action: 'console' },
-      { title: w.stopConsole, subtitle: w.stopConsoleD, action: 'console:stop' },
+      { title: { $: 'data.consoleLabel' }, subtitle: { $: 'data.consoleDesc' }, action: 'console:toggle' },
       { title: w.closeBrowser, subtitle: w.closeBrowserD, action: 'browser:close' },
     ],
   })

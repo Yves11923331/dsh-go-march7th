@@ -6,7 +6,7 @@
 //   破坏性操作（清理 / 恢复登录态）改成两步确认。
 import path from 'node:path'
 import {
-  RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readLockPid, run,
+  RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readLockPid, run, stopConsole,
 } from './repo.js'
 import {
   任务, 任务表, 快照, 作废, 唤醒, 订阅状态, 条文案, 截, 记启动, 状态, 配置, 键,
@@ -28,6 +28,10 @@ const 启动窗口 = 15_000
 const 确认时限 = 120_000
 /** 网页控制台地址；固定 8099（控制台.py 的默认端口）。 */
 const CONSOLE_URL = 'http://127.0.0.1:8099/'
+/** 控制台开关：刚点完的一小段时间用期望值兜住启动/退出的延迟，其余以 /proc 为准。 */
+let 控制台期望 = null
+let 控制台期望到 = 0
+let 控制台启动中 = false
 /** 两个仓库：上游是三月七小助手，本项目只做启动编排。 */
 const REPO_UPSTREAM = 'https://github.com/moesnow/March7thAssistant'
 const REPO_OURS = 'https://github.com/Yves11923331/dsh-go-march7th'
@@ -57,6 +61,19 @@ function 文本组(s) {
   return { storageText: s.storageText, loginText: s.loginText, loginTone: s.loginTone, backupText: s.backupText }
 }
 
+function 控制台在跑() {
+  if (consolePid()) return true
+  return 控制台期望 === true && Date.now() < 控制台期望到
+}
+
+/** 开关按钮的文字 / 说明；视图里绑 data.consoleLabel / data.consoleDesc。 */
+function 控制台字段(w, on = 控制台在跑()) {
+  return {
+    consoleLabel: on ? w.stopConsole : w.web,
+    consoleDesc: on ? w.stopConsoleD : w.webD,
+  }
+}
+
 async function 控制台数据(scope, caps) {
   const w = words(caps)
   const repo = findRepo()
@@ -64,6 +81,7 @@ async function 控制台数据(scope, caps) {
     return {
       statusText: w.noRepo, lastText: '—', loginText: '—', storageText: '—',
       hintText: '', selectedLabel: '', logName: '',
+      consoleLabel: w.web, consoleDesc: w.webD,
     }
   }
   const snap = await 快照()
@@ -77,6 +95,7 @@ async function 控制台数据(scope, caps) {
     hintText: s.hintText,
     selectedLabel: t ? `${w.picked}${t.no} ${t.name}（${t.time}）` : w.pick,
     logName: s.logName,
+    ...控制台字段(w),
   }
 }
 
@@ -105,6 +124,7 @@ async function 维护数据(scope, caps) {
     selWatchdog: String(设.watchdogSec),
     selPatrol: String(设.patrolMin),
     selTarget: 设.patrolTarget,
+    ...控制台字段(w),
   }
 }
 
@@ -181,31 +201,51 @@ export function apply(ctx) {
       home: () => ({ open: 'panel:console' }),
       logs: () => ({ open: 'panel:logs' }),
       maint: () => ({ open: 'panel:maint' }),
-      // 网页控制台：桥只允许 https 链接，本地 http 打不开浏览器；
-      // 所以「开控制台」= 确保服务在跑 + 把地址复制到剪贴板，用户粘贴即可。
-      console: (scope, event) => {
+      // 网页控制台开关：没开就起服务并把地址复制到剪贴板（桥只允许 https，
+      // 本地 http 打不开浏览器）；已经在跑就再点一下关掉，不用记两个按钮。
+      'console:toggle': (scope, event) => {
         const w = 语言(event)
+        if (控制台启动中 && Date.now() < 控制台期望到) return { toast: 截(w.consoleBusy, 40) }
+        控制台启动中 = false
         const repo = findRepo()
         if (!repo) return { toast: 截(w.noRepoShort, 40) }
-        if (consolePid()) return { copy: CONSOLE_URL, toast: 截(w.webAlready, 40) }
-        try {
-          launchConsole({ repo: repo.dir, py: repo.py, logPath: path.join(RUNS, 'console.log') })
-        } catch {
-          return { toast: 截(w.webFail, 40) }
+        if (consolePid()) {
+          const n = stopConsole()
+          控制台期望 = false
+          控制台期望到 = Date.now() + 5_000
+          return {
+            toast: 截(n ? w.consoleStopped : w.consoleNotRunning, 40),
+            patch: 控制台字段(w, false),
+          }
         }
-        return { copy: CONSOLE_URL, toast: 截(w.webOpened, 40) }
-      },
-      // 关控制台：停 8099 网页控制台（不影响正在跑的任务）。
-      'console:stop': (scope, event) => {
-        const w = 语言(event)
-        const pid = consolePid()
-        if (!pid) return { toast: 截(w.consoleNotRunning, 40) }
-        try {
-          process.kill(pid, 'SIGTERM')
-        } catch {
-          return { toast: 截(w.webFail, 40) }
+        控制台启动中 = true
+        控制台期望 = true
+        控制台期望到 = Date.now() + 10_000
+        return {
+          pending: { label: 截(w.consoleStarting, 16), timeoutMs: 10_000 },
+          result: async () => {
+            控制台启动中 = false
+            try {
+              launchConsole({ repo: repo.dir, py: repo.py, logPath: path.join(RUNS, 'console.log') })
+            } catch {
+              控制台期望 = null
+              return { toast: 截(w.webFail, 40), patch: 控制台字段(w, false) }
+            }
+            // exec 之后 cmdline 才变成 python，给它最多 2.5 秒；起不来就别报成功。
+            for (let i = 0; i < 25 && !consolePid(); i += 1) {
+              await new Promise((r) => { setTimeout(r, 100) })
+            }
+            if (!consolePid()) {
+              控制台期望 = null
+              return { toast: 截(w.webFail, 40), patch: 控制台字段(w, false) }
+            }
+            return {
+              copy: CONSOLE_URL,
+              toast: 截(w.webOpened, 40),
+              patch: 控制台字段(w, true),
+            }
+          },
         }
-        return { toast: 截(w.consoleStopped, 40) }
       },
       // 初次登录：把引导指令放进输入框（发不发送由用户决定）。
       'login:guide': (scope, event) => {
@@ -426,7 +466,9 @@ export function apply(ctx) {
           if (!stopped) emit(data)
         }
         void push()
-        return () => { stopped = true }
+        // 控制台可能在别处被开/关，维护页也按节奏对一下，不只在打开时读一次。
+        const timer = setInterval(() => { void push() }, 15_000)
+        return () => { stopped = true; clearInterval(timer) }
       },
       actions: { ...共用 },
     })
