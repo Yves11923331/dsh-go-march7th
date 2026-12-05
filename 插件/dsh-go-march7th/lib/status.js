@@ -153,6 +153,11 @@ export function 存储文案(snap, w) {
 export function 状态(snap, w) {
   const run = snap?.run ?? {}
   const last = snap?.last && Number.isFinite(snap.last.code) ? snap.last : null
+  // 登录态是「现在」的事实；last / attention 只是过去某次运行留下的证据。
+  // 两者冲突时以现在为准，否则登录成功后旧的 exit 4 会一直把状态条钉在「待扫码登录」。
+  const 登录 = snap?.login ?? {}
+  const 已登录 = 登录.profile === true
+  const 未登录 = 登录.profile === false
   const 起 = 最近启动
   const 起内 = Boolean(起) && Date.now() - 起.at < 启动窗口
   // 结果时间是秒（int(time.time())），比较也取秒，别被毫秒截断骗成「还没结束」。
@@ -179,12 +184,19 @@ export function 状态(snap, w) {
   else if (!running) {
     if (结果新鲜) {
       if (last.code === 5) hintKind = 'consent'
-      else if (last.code === 4) hintKind = 'login'
+      // 已经读到登录凭证时，旧的 exit 4 只是登录之前的记录，不能再让人扫码。
+      else if (last.code === 4 && !已登录) hintKind = 'login'
       else if (last.code === 3) hintKind = 'fail'
     }
     if (!hintKind && snap?.attention === 'consent') hintKind = 'consent'
-    if (!hintKind && snap?.attention === 'login') hintKind = 'login'
+    // 日志尾巴里的「需要扫码」同样可能是登录前的旧消息，已登录就跳过。
+    if (!hintKind && snap?.attention === 'login' && !已登录) hintKind = 'login'
+    // 现在确实没有登录凭证：直接提示扫码，不用等下一次跑任务再发现。
+    // 放在协议/失败之后，避免把更具体的「待确认协议」「上次没跑起来」挤掉。
+    if (!hintKind && 未登录) hintKind = 'login'
   }
+  // 兜底：任何路径都不许让「待扫码」压过已经确认的登录态。
+  if (hintKind === 'login' && 已登录) hintKind = ''
 
   return {
     running,
@@ -196,6 +208,8 @@ export function 状态(snap, w) {
     taskName: 名,
     mins,
     hintKind,
+    // 给条文案() 再挡一道：已登录时 login hint 永远不显示。
+    loggedIn: 已登录,
     statusText: !配置好
       ? `${w.needSetup} · ${缺项(配置缺)}`
       : (running
@@ -248,7 +262,8 @@ export function 条文案(s, w) {
     return { text: 截(`${w.stripRun}${s.taskName}${tail}`, 24), icon: 'running', tone: 'info' }
   }
   if (s.hintKind === 'consent') return { text: 截(w.stripConsent, 24), icon: 'warning', tone: 'warn' }
-  if (s.hintKind === 'login') return { text: 截(w.stripScan, 24), icon: 'qr', tone: 'warn' }
+  // 登录态是现在的事实：已登录就不显示「待扫码」，哪怕还留着旧结果（状态() 也会先挡一道）。
+  if (s.hintKind === 'login' && !s.loggedIn) return { text: 截(w.stripScan, 24), icon: 'qr', tone: 'warn' }
   if (s.hintKind === 'fail') return { text: 截(w.stripFail, 24), icon: 'warning', tone: 'warn' }
   return { text: 截(w.stripIdle, 24), icon: 'robot' }
 }
