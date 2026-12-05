@@ -22,4 +22,4 @@ secrets/
 __pycache__/
 *.pyc
 *.log
-插件/local-m7a/runs/
+插件/*/runs/

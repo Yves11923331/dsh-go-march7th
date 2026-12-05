@@ -1,4 +1,4 @@
-# local-m7a · 三月七控制台（dsh-go 原生插件）
+# dsh-go-march7th · 三月七控制台（dsh-go 原生插件）
 
 把 `运行时/跑任务.py` 那一套搬进手机 App：**输入框上方一个入口，点开就是控制台**。
 选任务、开始、停止、看日志、清理、登录态快照/恢复全是按钮，直接调 Python 脚本，
@@ -96,21 +96,25 @@
 1. **不代点「同意」**：脚本停在协议页时是退出码 5，面板只会提示你本人处理，没有一键同意的按钮。
 2. **不同时跑两个**：开始前先问一次 flock（网页控制台起的任务也算），在跑就只给提示；
    双击「开始」也不会起两个。
-3. **跑不了的不放行**：`任务表.py` 里带「锁」的任务点了只回原因；模拟宇宙 / 锄大地 / 差分 / 不可知域都跑不了。
+3. **跑不了的不放行**：`任务表.py` 里带「锁」的任务点了只回原因；模拟宇宙 / 锄大地是上游平台限制，差分 / 不可知域看账号解锁（本机没解锁时锁着，解锁后删掉那条锁即可）。
 
 ## 装法
 
-插件源码就在仓库里（`插件/local-m7a`），回到仓库根目录一条命令：
+先让本仓库就位（默认 `/root/workspace/dsh-go-march7th`；放别处就设环境变量 `M7A_DIR`），然后二选一：
 
 ```sh
+# A. 从源码装（开发用）：建软链 + 注册
 bash 插件/装插件.sh
+
+# B. 从 npm 装（市场同款）
+dsh plugin --profile web add dsh-go-march7th
 ```
 
-它把 `$DSH_HOME/dsh-go/plugins/local-m7a` 做成指向这里的软链，再 `dsh plugin add`。
+A 会把 `$DSH_HOME/dsh-go/plugins/dsh-go-march7th` 做成指向这里的软链，再 `dsh plugin add`。
 装的是软链：**别单独删这个目录**，也别把仓库挪走。改了 `lib/` 里的代码要在 App
 「引擎」页重启引擎；只改 `package.json` 会自动重读。
 
-卸载：`dsh plugin --profile web remove local-m7a`，再删软链。
+卸载：`dsh plugin --profile web remove dsh-go-march7th`，再删软链。
 
 ## 找仓库
 

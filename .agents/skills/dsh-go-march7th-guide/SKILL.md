@@ -212,7 +212,7 @@ python3 运行时/登录态.py status
 
 输入框上方有「三月七」胶囊和状态条，点开是原生控制台：选任务、开始/停止、看日志、清理、登录态快照/恢复，按钮直接调仓库脚本，不经过模型。
 
-- 装：`bash 插件/装插件.sh`（软链到 `$DSH_HOME/dsh-go/plugins/local-m7a`）
+- 装：`bash 插件/装插件.sh`（软链到 `$DSH_HOME/dsh-go/plugins/dsh-go-march7th`）
 - 改了 `lib/` 代码：App「引擎」页重启引擎才生效；只改 `package.json` 会自动重读
 - **控制台开关**：没开就起 8099 并把地址复制到剪贴板（App 只允许 https 链接，本地 http 不能自动开浏览器），按钮变成「关控制台」；开着再点一下只停 8099，不影响任务
 - **关云游戏浏览器**：只 SIGTERM 带 TAG 的 chrome，不关控制台；任务在跑时会拒绝

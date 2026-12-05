@@ -80,7 +80,7 @@ python3 运行时/跑任务.py 日常      # 或序号 1
 bash 插件/装插件.sh     # 软链进 $DSH_HOME，再 dsh plugin add
 ```
 
-改了 `lib/` 要在 App「引擎」页重启引擎。详见 [插件说明](插件/local-m7a/README.md)。
+改了 `lib/` 要在 App「引擎」页重启引擎。详见 [插件说明](插件/dsh-go-march7th/README.md)。
 
 **网页控制台**（备用入口）：`python3 运行时/控制台.py` → `http://127.0.0.1:8099/`。
 任务 / 日志 / 画面三页；登录失效时「画面」页有「登录二维码」。

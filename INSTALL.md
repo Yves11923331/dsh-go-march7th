@@ -94,7 +94,7 @@ python3 运行时/跑任务.py 日常                  # 第一次会停在扫�
 bash 插件/装插件.sh
 ```
 
-它只做两件事：在 `$DSH_HOME/dsh-go/plugins/local-m7a` 建一个指向 `插件/local-m7a` 的软链，
+它只做两件事：在 `$DSH_HOME/dsh-go/plugins/dsh-go-march7th` 建一个指向 `插件/dsh-go-march7th` 的软链，
 再 `dsh plugin --profile web add` 让 profile 收下（插件源码就在仓库里，不用另外下载）。
 
 装完去 App 的「引擎」页重启一次引擎，输入框上方出现「三月七」。

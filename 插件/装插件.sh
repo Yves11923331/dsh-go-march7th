@@ -6,8 +6,8 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-SRC="$HERE/local-m7a"
-DEST="${DSH_HOME:-$HOME/.dsh}/dsh-go/plugins/local-m7a"
+SRC="$HERE/dsh-go-march7th"
+DEST="${DSH_HOME:-$HOME/.dsh}/dsh-go/plugins/dsh-go-march7th"
 
 [ -f "$SRC/package.json" ] || { echo "找不到 $SRC/package.json"; exit 1; }
 
@@ -29,7 +29,7 @@ fi
 if dsh plugin --profile web add "$DEST" >/dev/null 2>&1; then
   echo "已装进 profile web"
 else
-  echo "装进取不到成功（可能已经装过）。想确认：dsh plugin --profile web list | grep local-m7a"
+  echo "装进取不到成功（可能已经装过）。想确认：dsh plugin --profile web list | grep dsh-go-march7th"
 fi
 
 echo

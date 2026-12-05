@@ -14,7 +14,7 @@ import {
 import { consoleView, logView, maintView, words } from './view.js'
 import { 人类间隔, 读设置, 写设置 } from './settings.js'
 
-export const name = 'local-m7a'
+export const name = 'dsh-go-march7th'
 
 /** 每个对话选中的任务；引擎重启就没了，只影响「选了哪个」。 */
 const picked = new Map()

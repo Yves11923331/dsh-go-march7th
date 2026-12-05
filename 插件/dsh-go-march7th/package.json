@@ -1,7 +1,7 @@
 {
-  "name": "local-m7a",
+  "name": "dsh-go-march7th",
   "version": "0.4.1",
-  "private": true,
+  "private": false,
   "license": "GPL-3.0-only",
   "description": "三月七控制台：在 dsh-go 原生面板里跑/看/停 运行时/跑任务.py，不经过模型。",
   "type": "module",
@@ -81,5 +81,29 @@
         }
       ]
     }
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Yves11923331/dsh-go-march7th.git",
+    "directory": "插件/dsh-go-march7th"
+  },
+  "homepage": "https://github.com/Yves11923331/dsh-go-march7th",
+  "bugs": {
+    "url": "https://github.com/Yves11923331/dsh-go-march7th/issues"
+  },
+  "keywords": [
+    "dsh-go",
+    "dsh",
+    "march7th",
+    "honkai-star-rail",
+    "cloud-game",
+    "plugin"
+  ],
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "author": "Yves11923331"
 }
