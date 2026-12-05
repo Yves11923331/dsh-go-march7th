@@ -124,8 +124,12 @@ export function 结果文案(code, w) {
     case 4: return w.needLogin
     case 5: return w.needConsent
     case 124: return w.timeout
-    case 130: return w.interrupted
-    case 143: return w.interrupted
+    // 信号退出：Python 里是 -15/-2，经 shell 会变成 241；旧状态文件也可能留着 -15。
+    case -15:
+    case -2:
+    case 130:
+    case 143:
+    case 241: return w.interrupted
     default: return `${w.exitCode} ${code}`
   }
 }

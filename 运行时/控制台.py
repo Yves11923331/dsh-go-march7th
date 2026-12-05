@@ -131,10 +131,14 @@ def 登录状态():
         with 登录输入.会话() as s:
             return 200, s.状态()
     except 登录输入.无浏览器:
-        return 200, {"open": False, "error": "没找到运行中的浏览器（游戏还没开）"}
+        return 200, {"open": False,
+                     "error": "没找到运行中的浏览器：先回面板跑一次任务，让它停在「需要登录」"
+                              "（退出码 4，浏览器会保留），再回来点「登录 / 扫码」。"}
     except 登录输入.无登录框:
         return 200, {"open": False,
-                     "hint": "没检测到登录框：可能已经登录，或者游戏还没打开。"}
+                     "hint": "没检测到登录框：可能已经登录，也可能游戏还没打开。"
+                             "刚登录成功的话：先回面板「维护 → 关云游戏浏览器」正常退出"
+                             "（让 cookie 落盘），再跑任务；浏览器开着会按分钟计费。"}
     except Exception as e:  # noqa: BLE001
         return 200, {"open": False, "error": f"读登录框失败：{e}"}
 
@@ -145,7 +149,8 @@ def 登录动作(方法, *参数):
         with 登录输入.会话() as s:
             return 200, getattr(s, 方法)(*参数)
     except 登录输入.无浏览器:
-        return 503, {"error": "没找到运行中的浏览器（游戏还没开）"}
+        return 503, {"error": "没找到运行中的浏览器（游戏还没开）：先回面板跑一次任务，"
+                              "让它停在「需要登录」（退出码 4），再回来点「登录 / 扫码」。"}
     except 登录输入.无登录框:
         return 409, {"error": "登录框不在了，可能已经登录"}
     except 登录输入.参数不对 as e:
@@ -171,7 +176,7 @@ def run_task(序号, dry):
                         "print('WARNING 模拟一条警告', flush=True)\n"
                         "print('模拟完成', flush=True)\n", "干跑"]
                        if dry else
-                       [sys.executable, str(HERE / "跑任务.py"), str(序号)])
+                       [sys.executable, str(HERE / "跑任务.py"), str(序号), "--来源", "web"])
                 p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT,
                                      start_new_session=True)
                 with state_lock:
@@ -919,7 +924,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8099)
-    ap.add_argument("--token", default="", help="访问码；插件启动时传入，手动启动留空自动生成")
+    ap.add_argument("--token", default=os.environ.get("M7A_CONSOLE_TOKEN", ""),
+                    help="访问码；默认读环境变量 M7A_CONSOLE_TOKEN（插件用 env 传，避免进 argv），手动启动留空自动生成")
     ap.add_argument("--干跑", action="store_true", help="不真跑游戏，只验证界面和轮询")
     args = ap.parse_args()
     if args.token:

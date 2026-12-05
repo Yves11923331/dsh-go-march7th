@@ -7,7 +7,8 @@
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import {
-  RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readLockPid, run, stopConsole,
+  RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readConsoleToken, readLockPid, run,
+  stopConsole, taggedBrowserPids,
 } from './repo.js'
 import {
   任务, 任务表, 快照, 作废, 唤醒, 订阅状态, 条文案, 截, 记启动, 状态, 配置, 键,
@@ -277,6 +278,16 @@ export function apply(ctx) {
         if (控制台启动中 && Date.now() < 控制台期望到) return { toast: 截(w.consoleBusy, 40) }
         控制台启动中 = false
         if (consolePid()) {
+          // 控制台已经在跑：用落盘的访问码把登录页地址再复制一次，
+          // 不要求用户先点「关控制台」再重开。
+          const token = readConsoleToken()
+          if (token) {
+            return {
+              copy: `${CONSOLE_URL}?t=${encodeURIComponent(token)}#login`,
+              toast: 截(w.loginOpened, 40),
+              patch: 控制台字段(w, true),
+            }
+          }
           return { toast: 截(w.consoleAlready, 40), patch: 控制台字段(w, true) }
         }
         return 开控制台(scope, event, '#login')
@@ -539,7 +550,7 @@ function 清理(preset) {
   }
 }
 
-/** 登录态快照 / 恢复；在跑任务时恢复会把 cookie 写坏，直接拒。 */
+/** 登录态快照 / 恢复；在跑任务时都不做，恢复会写坏 cookie，快照可能拿到半截。 */
 function 登录态操作(kind) {
   return (scope, event) => {
     const w = 语言(event)
@@ -548,10 +559,14 @@ function 登录态操作(kind) {
       result: async (signal) => {
         const repo = findRepo()
         if (!repo) return { toast: 截(w.noRepoShort, 40) }
-        if (kind === 'restore') {
-          // 跑任务时恢复会把 cookie 写坏；问 flock，不听缓存的。
-          const 现在 = await 快照(true)
-          if (现在?.run?.running) return { toast: 截(w.restoreBusy, 40) }
+        // 跑任务时恢复会把 cookie 写坏；快照也可能复制到正在写的库。
+        const 现在 = await 快照(true)
+        if (现在?.run?.running) {
+          return { toast: 截(kind === 'restore' ? w.restoreBusy : w.snapshotBusy, 40) }
+        }
+        // 浏览器开着时 cookie 可能还在内存里；先让它正常退出落盘再快照。
+        if (kind === 'snapshot' && taggedBrowserPids().length) {
+          return { toast: 截(w.snapshotBrowserOpen, 40) }
         }
         const r = await run(repo.py, [path.join(repo.dir, '运行时', '登录态.py'), kind], {
           cwd: repo.dir, timeout: 40_000, signal,
@@ -560,6 +575,10 @@ function 登录态操作(kind) {
         const snap = await 快照(true)
         const s = 状态(snap, w)
         if (r.code !== 0) return { toast: 截(`${w.opFail} ${kind === 'snapshot' ? w.snap : w.restore}`, 40), patch: 文本组(s) }
+        // 命令成功不等于备份里真有登录态：cookie 可能还没落盘。
+        if (kind === 'snapshot' && snap?.login?.backup !== true) {
+          return { toast: 截(w.snapNoLogin, 40), patch: 文本组(s) }
+        }
         return {
           toast: 截(kind === 'snapshot' ? w.snapDone : w.restoreDone, 40),
           patch: 文本组(s),

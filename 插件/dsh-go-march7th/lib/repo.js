@@ -2,7 +2,7 @@
 // 插件目录是链接进 profile 的，删掉插件目录就没了，所以状态文件也放这里。
 import { spawn } from 'node:child_process'
 import {
-  existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -10,6 +10,8 @@ import path from 'node:path'
 export const PLUGIN_ROOT = path.resolve(import.meta.dirname, '..')
 export const RUNS = path.join(PLUGIN_ROOT, 'runs')
 export const TASKS_FILE = path.join(RUNS, 'tasks.json')
+/** 控制台访问码落盘（0600）：控制台已在跑时，插件还要能重建带码的登录页地址。 */
+export const CONSOLE_TOKEN_FILE = path.join(RUNS, 'console.token')
 
 const 仓库候选 = [
   () => process.env.M7A_DIR,
@@ -112,6 +114,34 @@ export function writeJson(file, value) {
   }
 }
 
+/** 访问码只让本用户读；控制台已在跑时，登录页地址靠它重建。 */
+export function writeConsoleToken(token) {
+  try {
+    mkdirSync(RUNS, { recursive: true })
+    writeFileSync(CONSOLE_TOKEN_FILE, String(token), { mode: 0o600 })
+    chmodSync(CONSOLE_TOKEN_FILE, 0o600)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function readConsoleToken() {
+  try {
+    return readFileSync(CONSOLE_TOKEN_FILE, 'utf8').trim()
+  } catch {
+    return ''
+  }
+}
+
+export function clearConsoleToken() {
+  try {
+    unlinkSync(CONSOLE_TOKEN_FILE)
+  } catch {
+    /* 没有就没有 */
+  }
+}
+
 /**
  * 跑任务.py 用 flock 锁文件表示「正在跑」，里面写的是 pid。
  * 这里只拿 pid 做事（发 SIGTERM）；**在不在跑**由 面板.py 的 flock 判，
@@ -189,18 +219,26 @@ export function closeTaggedBrowsers() {
 export function launchConsole({ repo, py, logPath, token }) {
   mkdirSync(RUNS, { recursive: true })
   const script = path.join(repo, '运行时', '控制台.py')
+  // 访问码走环境变量，不进 argv（ps / /proc/<pid>/cmdline 看不到），
+  // 同时落一份 0600 的副本：控制台已经在跑时，插件还能重建登录页地址。
+  if (token) writeConsoleToken(token)
   // 最后一步用 exec：bash 自己变成 python，开关关的时候拿到的是真进程，
   // 不会只剩一个 bash 壳、python 还在后台占着 8099。
   const wrapper = [
     `exec >> ${q(logPath)} 2>&1`,
     `cd ${q(repo)}`,
-    `exec ${q(py)} ${q(script)}${token ? ` --token ${q(token)}` : ''}`,
+    `exec ${q(py)} ${q(script)}`,
   ].join('\n')
   const child = spawn('bash', ['-c', wrapper], {
     cwd: repo,
     detached: true,
     stdio: 'ignore',
-    env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
+    env: {
+      ...process.env,
+      PYTHONUNBUFFERED: '1',
+      PYTHONIOENCODING: 'utf-8',
+      ...(token ? { M7A_CONSOLE_TOKEN: token } : {}),
+    },
   })
   child.on('error', () => {})
   child.unref()
@@ -250,6 +288,7 @@ export function stopConsole() {
   for (const pid of consolePids()) {
     try { process.kill(pid, 'SIGTERM'); n += 1 } catch { /* 已经退了 */ }
   }
+  clearConsoleToken()
   return n
 }
 

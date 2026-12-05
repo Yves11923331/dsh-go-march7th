@@ -58,6 +58,19 @@ def _装信号处理():
             pass
 
 
+def 归一退出码(rc):
+    """把信号退出码折成插件认识的「已中断」。
+
+    SIGTERM/SIGINT 的处理器只收 m7a，父进程这里拿到的是 -15/-2；
+    直接 SystemExit(-15) 会被 shell 折成 241，状态里也认不出「已中断」。
+    """
+    if rc == -15:
+        return 143
+    if rc == -2:
+        return 130
+    return rc
+
+
 class 启动失败(Exception):
     """用户能看懂的失败，不带堆栈。"""
 
@@ -352,8 +365,9 @@ def main():
                                      start_new_session=True)
                 子进程["m7a"] = p
                 try:
-                    rc = p.wait(timeout=args.超时 * 60)
-                    结论 = "成功" if rc == 0 else f"失败（退出码 {rc}）"
+                    rc = 归一退出码(p.wait(timeout=args.超时 * 60))
+                    结论 = "已中断" if rc in (130, 143) else (
+                        "成功" if rc == 0 else f"失败（退出码 {rc}）")
                     说(f"== 任务 {名} 结束：{结论} ==")
                 except subprocess.TimeoutExpired:
                     os.killpg(p.pid, signal.SIGTERM)
