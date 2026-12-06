@@ -319,31 +319,98 @@ li.disabled .tname,li.disabled .tmeta{color:var(--muted);opacity:.6}
   overflow:hidden;line-height:0}
 #screen img{width:100%;height:auto;display:block}
 #vcap{font-size:12px;color:var(--muted);padding:8px 2px;display:flex;gap:6px;align-items:center}
-#qrbar{display:flex;gap:8px;align-items:center;padding:2px 0 8px}
-.qrbtn{background:var(--panel);color:var(--fg);border:1px solid var(--line);
-  border-radius:9px;padding:9px 14px;font:14px/1 inherit;cursor:pointer}
-.qrbtn:active{background:var(--line)}
-#qrwrap{display:flex;flex-direction:column;gap:6px;padding:4px 0 10px;align-items:center}
-#qrimg{width:100%;max-width:340px;background:#fff;border-radius:12px;padding:10px;
-  image-rendering:pixelated;display:block}
-#qrtxt{font-size:12px;color:var(--muted);text-align:center}
 .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block}
 .hint{color:var(--muted);font-size:13px;text-align:center;padding:20px}
 .small{font-size:12px}
-#lqrbar,#ltapbar{display:flex;gap:8px;align-items:center;padding:6px 0}
-#lfields{display:flex;flex-direction:column;gap:8px;padding:4px 0}
-.fld{display:flex;align-items:center;gap:8px}
-.flabel{font-size:12px;color:var(--muted);flex:none;max-width:38%;overflow:hidden;
-  text-overflow:ellipsis;white-space:nowrap}
-.finput{flex:1;min-width:0;background:var(--term);color:var(--fg);border:1px solid var(--line);
-  border-radius:8px;padding:9px 10px;font:14px/1.2 ui-monospace,monospace}
-#lbtnrow{display:flex;flex-wrap:wrap;gap:8px;padding:6px 0}
-.chip{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:9px;
-  padding:8px 12px;font:13px/1 inherit;cursor:pointer}
-.chip:active{background:var(--line)}
-#tapimg{width:100%;display:block;border-radius:10px;border:1px solid var(--line);
-  touch-action:manipulation}
-#lmsg{padding:6px 2px;min-height:1.4em}
+[hidden]{display:none!important}
+
+/* —— 登录页：卡片式 —— */
+#v-login{gap:10px;overflow:hidden}
+#v-login .lscroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  display:flex;flex-direction:column;gap:10px;padding:2px 2px 10px}
+.lhero{display:flex;align-items:center;gap:12px;padding:14px;border-radius:16px;
+  border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line));
+  background:radial-gradient(140% 160% at 0% 0%,
+    color-mix(in srgb,var(--accent) 18%,transparent),transparent 62%),var(--panel);
+  box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.lavatar{width:42px;height:42px;flex:none;border-radius:13px;display:grid;place-items:center;
+  color:#fff;background:linear-gradient(140deg,var(--accent),
+    color-mix(in srgb,var(--accent) 50%,#8b5cf6));
+  box-shadow:0 6px 16px color-mix(in srgb,var(--accent) 38%,transparent)}
+.lavatar svg{width:23px;height:23px;display:block}
+.lhead{min-width:0;flex:1}
+.lhead b{display:block;font-size:15px;letter-spacing:.2px}
+#lstate{font-size:12.5px;color:var(--muted);margin-top:3px;line-height:1.45;
+  display:flex;align-items:flex-start;gap:6px}
+#lstate::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted);
+  flex:none;margin-top:6px;transition:background .2s,box-shadow .2s}
+#lstate[data-state="ready"]::before{background:var(--ok);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 22%,transparent)}
+
+.lcard{border:1px solid var(--line);border-radius:16px;background:var(--panel);
+  padding:14px;display:flex;flex-direction:column;gap:10px}
+.lcardhead{display:flex;align-items:center;gap:8px;min-width:0}
+.lnum{width:20px;height:20px;flex:none;border-radius:7px;display:grid;place-items:center;
+  font:600 11px/1 ui-monospace,SFMono-Regular,monospace;color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 13%,transparent);
+  border:1px solid color-mix(in srgb,var(--accent) 28%,transparent)}
+.lcardtitle{font-weight:600;font-size:14px;flex:1;min-width:0}
+.ltag{flex:none;font-size:11px;color:var(--muted);border:1px solid var(--line);
+  border-radius:999px;padding:2px 8px;white-space:nowrap}
+.lsub{font-size:12px;color:var(--muted);line-height:1.55}
+.lsub.center{text-align:center}
+.lrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+.qrbtn,.chip{appearance:none;-webkit-appearance:none;border:1px solid var(--line);
+  background:color-mix(in srgb,var(--fg) 3.5%,var(--panel));
+  color:var(--fg);border-radius:11px;padding:11px 15px;font:13px/1.1 inherit;
+  cursor:pointer;transition:background .15s,border-color .15s,transform .06s,filter .15s}
+.qrbtn:active,.chip:active{background:var(--line);transform:scale(.985)}
+.qrbtn:focus-visible,.chip:focus-visible,.finput:focus-visible,
+  #tapimg:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 60%,transparent);
+  outline-offset:2px}
+.qrbtn.primary{flex:1;min-width:150px;border-color:transparent;background:var(--accent);
+  color:var(--accent-fg);font-weight:600;
+  box-shadow:0 8px 18px color-mix(in srgb,var(--accent) 30%,transparent)}
+.qrbtn.primary:active{background:var(--accent);filter:brightness(.93);transform:scale(.985)}
+
+#lfields{display:flex;flex-direction:column;gap:9px}
+.fld{display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center}
+.flabel{grid-column:1/-1;font-size:11.5px;color:var(--muted);overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;letter-spacing:.2px}
+.finput{grid-column:1;width:100%;min-width:0;height:44px;background:var(--bg);color:var(--fg);
+  border:1px solid var(--line);border-radius:11px;padding:0 12px;
+  font:14px/1.2 ui-monospace,SFMono-Regular,monospace;
+  transition:border-color .15s,box-shadow .15s}
+.finput::placeholder{color:var(--muted);opacity:.7}
+.finput:focus{outline:none;border-color:color-mix(in srgb,var(--accent) 70%,transparent);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
+.fld .chip{grid-column:2;height:44px;padding:0 14px;display:flex;align-items:center}
+#lbtnrow{display:flex;flex-wrap:wrap;gap:8px}
+#lbtnrow .chip{flex:1;min-width:120px}
+#lbtnrow:empty{display:none}
+#lfields:empty::before{content:"检测到登录框后，这里会出现输入框";
+  font-size:12px;color:var(--muted);padding:2px 0}
+
+#qrwrap{display:flex;flex-direction:column;gap:9px;align-items:center;padding-top:2px}
+.lqrbox{width:min(300px,100%);background:#fff;border-radius:18px;padding:12px;
+  box-shadow:0 12px 30px rgba(0,0,0,.18),0 0 0 1px rgba(0,0,0,.04)}
+#qrimg{width:100%;display:block;border-radius:8px;image-rendering:pixelated}
+#qrtxt{font-size:12px;color:var(--muted);text-align:center;line-height:1.5}
+
+#tapwrap{display:flex;flex-direction:column;gap:8px}
+#tapimg{width:100%;display:block;border-radius:12px;border:1px solid var(--line);
+  touch-action:manipulation;background:var(--term)}
+
+#lmsg{flex:none;margin-top:2px;font-size:12.5px;color:var(--muted);text-align:center;
+  padding:9px 12px;border-radius:11px;
+  background:color-mix(in srgb,var(--accent) 8%,var(--panel));
+  border:1px solid color-mix(in srgb,var(--accent) 16%,var(--line))}
+#lmsg:empty{display:none}
+@media (min-width:640px){
+  #v-login .lhero,#v-login .lscroll,#v-login #lmsg{width:100%;max-width:560px;
+    margin-left:auto;margin-right:auto}
+}
 ul.files{list-style:none;margin:0;padding:0;overflow:auto;flex:1}
 ul.files li{padding:12px 2px;border-bottom:1px solid var(--line)}
 ul.files a{color:var(--fg);text-decoration:none;font-weight:500}
@@ -392,19 +459,46 @@ PAGE = """<!doctype html><html lang="zh" data-theme="dark"><meta charset="utf-8"
     <div id="vcap"><span class="dot"></span><span id="vcaptxt">实时画面 · 约 2 帧/秒</span></div>
   </section>
   <section class="view" id="v-login">
-    <div id="lstate" class="hint">正在读登录框…</div>
-    <div id="lqrbar"><button class="qrbtn" onclick="loadQr()">登录二维码</button>
-      <span class="muted small">要另一台设备的米游社扫；只在本地看，别贴进对话</span></div>
-    <div id="qrwrap" hidden><img id="qrimg" alt="登录二维码">
-      <div id="qrtxt">用米游社 App 扫这张；登录成功后自动收起</div></div>
-    <div id="lfields"></div>
-    <div id="lbtnrow"></div>
-    <div id="ltapbar"><button class="qrbtn" onclick="toggleTap()">人机验证点图</button>
-      <button class="qrbtn" onclick="toggleTap(true)">刷新点图</button>
-      <span class="muted small">人看人点，不做识别</span></div>
-    <div id="tapwrap" hidden><img id="tapimg" alt="登录页">
-      <div class="muted small">点图里的位置 = 点页面那个位置；点完等一下看结果。</div></div>
-    <div id="lmsg" class="muted small"></div>
+    <div class="lhero">
+      <span class="lavatar" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+          stroke-linecap="round" stroke-linejoin="round">
+          <path d="M7.5 7.5h9a4.5 4.5 0 0 1 4.45 5.17l-.5 2.9a2.1 2.1 0 0 1-3.7 1.03L15.4 15H8.6l-1.35 1.6a2.1 2.1 0 0 1-3.7-1.03l-.5-2.9A4.5 4.5 0 0 1 7.5 7.5Z"/>
+          <path d="M7 10.5v3M5.5 12h3"/><path d="M15.5 11h.01M17.5 14h.01"/>
+        </svg>
+      </span>
+      <span class="lhead"><b>登录米哈游云游戏</b>
+        <span id="lstate">正在读登录框…</span></span>
+    </div>
+    <div class="lscroll">
+      <div class="lcard">
+        <div class="lcardhead"><span class="lnum">1</span><span class="lcardtitle">扫码登录</span>
+          <span class="ltag">推荐 · 另一台设备</span></div>
+        <div class="lsub">用另一台设备的米游社 App 扫。二维码只在本机显示，别贴进对话；每 15 秒自动换新码。</div>
+        <div class="lrow" id="lqrbar"><button class="qrbtn primary" onclick="loadQr()">显示登录二维码</button></div>
+        <div id="qrwrap" hidden>
+          <div class="lqrbox"><img id="qrimg" alt="登录二维码"></div>
+          <div id="qrtxt">登录成功后自动收起</div>
+        </div>
+      </div>
+      <div class="lcard">
+        <div class="lcardhead"><span class="lnum">2</span><span class="lcardtitle">手机号 + 短信验证码</span>
+          <span class="ltag">只有一台设备</span></div>
+        <div class="lsub">填号码 → 获取验证码 → 人机验证点图。内容不回显、不进对话。</div>
+        <div id="lfields"></div>
+        <div id="lbtnrow"></div>
+      </div>
+      <div class="lcard">
+        <div class="lcardhead"><span class="lnum">3</span><span class="lcardtitle">人机验证点图</span></div>
+        <div class="lsub">人看人点，不做识别。点完刷新看结果。</div>
+        <div class="lrow" id="ltapbar">
+          <button class="qrbtn" onclick="toggleTap()">人机验证点图</button>
+          <button class="qrbtn" onclick="toggleTap(true)">刷新点图</button>
+        </div>
+        <div id="tapwrap" hidden><img id="tapimg" alt="登录页"></div>
+      </div>
+    </div>
+    <div id="lmsg"></div>
   </section>
 </main>
 <script>
@@ -537,6 +631,7 @@ async function pollLogin(){
   let s;
   try{ s=await (await fetch('/login')).json(); }catch(e){ return; }
   const st=document.getElementById('lstate');
+  st.dataset.state = s.open ? 'ready' : 'idle';
   if(!s.open){
     if(!document.getElementById('qrwrap').hidden) hideQr('登录框已消失，应该已经登录了。');
     st.textContent = s.error || s.hint || '没检测到登录框。';
