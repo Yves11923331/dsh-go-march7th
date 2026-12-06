@@ -242,6 +242,27 @@ def 克隆上游(repo, 到: Path):
     return ok
 
 
+def 同步到配置位置(装到: Path, 配置路径: str):
+    """--修复 按清单装到 TOOLS；本机路径.yaml 可能指向别处，顺手复制过去。
+
+    以前只装 TOOLS，配置指向旧目录时会出现「修复完还是缺」的假象。
+    """
+    if not 配置路径:
+        return
+    try:
+        dest = Path(配置路径).expanduser()
+        if not 装到.exists():
+            return
+        if dest.exists() and dest.resolve() == 装到.resolve():
+            return
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(装到, dest)
+        os.chmod(dest, 0o755)
+        print(f"[修复] 复制到配置位置 {dest}")
+    except OSError as e:
+        print(f"[修复] 复制到配置位置失败：{type(e).__name__}: {e}")
+
+
 def 改后端(上游: Path):
     """把 control_backend 改成 cloud，没有配置就先从 example 复制。"""
     cfg = 上游 / "userdata" / "config.yaml"
@@ -386,6 +407,7 @@ def 修复(args, m, plat, rows):
                 下载(url, z)
                 解压(z, TOOLS)
                 run(["chmod", "+x", str(TOOLS / info["exe"])])
+                同步到配置位置(TOOLS / info["exe"], args.chromium)
             except Exception as e:
                 print(f"[修复] chromium 下载失败：{type(e).__name__}: {e}")
         elif rid == "chromedriver binary":
@@ -396,6 +418,7 @@ def 修复(args, m, plat, rows):
                 下载(url, z)
                 解压(z, TOOLS)
                 run(["chmod", "+x", str(TOOLS / info["exe"])])
+                同步到配置位置(TOOLS / info["exe"], args.chromedriver)
             except Exception as e:
                 print(f"[修复] chromedriver 下载失败：{type(e).__name__}: {e}")
         elif rid == "March7thAssistant":
