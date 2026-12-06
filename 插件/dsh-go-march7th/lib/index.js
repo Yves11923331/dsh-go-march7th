@@ -525,7 +525,7 @@ export function apply(ctx) {
         const push = () => {
           if (stopped) return
           const data = 日志数据(scope, caps)
-          const key = `${data.logName}|${JSON.stringify(data.lines)}`
+          const key = JSON.stringify(data)   // 整份数据比，别漏了新加的 p1..p8
           if (key === last) return          // 没变化就不推，省电
           last = key
           emit(data)
