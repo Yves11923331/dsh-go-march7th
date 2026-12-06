@@ -139,10 +139,6 @@ async function 维护数据(scope, caps) {
   return {
     ...文本组(s),
     statusText: s.statusText,
-    watchdogText: `${w.wdEvery}${人类间隔(设.watchdogSec)}`,
-    patrolText: 设.patrolSec ? `${w.patrolEvery}${人类间隔(设.patrolSec)}` : w.patrolOff,
-    targetText: 目标名(w)[设.patrolTarget],
-    selWatchdog: String(设.watchdogSec),
     selPatrol: String(设.patrolSec),
     selTarget: 设.patrolTarget,
     ...控制台字段(w),
@@ -188,11 +184,10 @@ export function apply(ctx) {
         emit(条文案(状态(snap, w), w))
       }
       void push()
-      // 看门狗：5 秒对一次表，到点才真去读；间隔来自面板设置，改完生效。
+      // 状态条固定 20 秒读一次（不做成设置）；点按钮会立刻刷。
       const hb = setInterval(() => {
         if (stopped) return
-        const 秒 = 读设置().watchdogSec
-        if (Date.now() - 上次 < 秒 * 1000) return
+        if (Date.now() - 上次 < 20_000) return
         上次 = Date.now()
         void push()
       }, 5_000)
@@ -348,21 +343,12 @@ export function apply(ctx) {
           },
         }
       },
-      'set:watchdog': (scope, event) => {
-        const w = 语言(event)
-        const 设 = 写设置({ watchdogSec: event?.value?.value })
-        return {
-          patch: { selWatchdog: String(设.watchdogSec), watchdogText: `${w.wdEvery}${人类间隔(设.watchdogSec)}` },
-          toast: 截(`${w.wdEvery}${人类间隔(设.watchdogSec)}`, 40),
-        }
-      },
       'set:patrol': (scope, event) => {
         const w = 语言(event)
         const 设 = 写设置({ patrolSec: event?.value?.value })
         return {
           patch: {
             selPatrol: String(设.patrolSec),
-            patrolText: 设.patrolSec ? `${w.patrolEvery}${人类间隔(设.patrolSec)}` : w.patrolOff,
           },
           toast: 截(设.patrolSec ? w.patrolOn : w.patrolOff, 40),
         }
@@ -373,7 +359,7 @@ export function apply(ctx) {
         if (!['this_session', 'new_once', 'new'].includes(值)) return { toast: 截(w.targetBad, 40) }
         const 设 = 写设置({ patrolTarget: 值 })
         return {
-          patch: { selTarget: 设.patrolTarget, targetText: 目标名(w)[设.patrolTarget] },
+          patch: { selTarget: 设.patrolTarget },
           toast: 截(目标名(w)[设.patrolTarget], 40),
         }
       },

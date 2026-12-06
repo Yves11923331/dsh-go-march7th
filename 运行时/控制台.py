@@ -431,14 +431,19 @@ function stopScreen(){
   if(screenImg){ screenImg.src=''; screenImg=null; }
   document.getElementById('screen').innerHTML='<div class="hint">已暂停（回到本页会继续）</div>';
 }
-function show(v){
+const 页=['tasks','logs','view','login'];
+function applyView(v){
   cur=v;
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));
   document.querySelectorAll('.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));
   if(v==='view') startScreen();
   else { if(screenOn) stopScreen(); if(v!=='login') hideQr(); }
   if(v==='login') pollLogin();
-  history.replaceState(null,'','#'+v);
+}
+// 切页用 hash 留一条历史：返回键 / 浏览器后退回上一个页签，而不是直接退出。
+function show(v){
+  if(location.hash.slice(1)===v){ applyView(v); return; }
+  location.hash=v;
 }
 function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
 
@@ -625,7 +630,10 @@ function startScreen(){
 }
 
 // 支持 #logs / #view 直达（方便书签和截图）
-function fromHash(){ const h=location.hash.replace('#',''); if(['tasks','logs','view','login'].includes(h)) show(h); }
+function fromHash(){
+  const h=location.hash.slice(1);
+  applyView(页.includes(h)?h:'tasks');
+}
 window.addEventListener('hashchange', fromHash);
 poll(); setInterval(poll,2000); setInterval(pollLogin,2500); fromHash();
 </script></html>"""
