@@ -140,10 +140,10 @@ async function 维护数据(scope, caps) {
     ...文本组(s),
     statusText: s.statusText,
     watchdogText: `${w.wdEvery}${人类间隔(设.watchdogSec)}`,
-    patrolText: 设.patrolMin ? `${w.patrolEvery}${人类间隔(设.patrolMin * 60)}` : w.patrolOff,
+    patrolText: 设.patrolSec ? `${w.patrolEvery}${人类间隔(设.patrolSec)}` : w.patrolOff,
     targetText: 目标名(w)[设.patrolTarget],
     selWatchdog: String(设.watchdogSec),
-    selPatrol: String(设.patrolMin),
+    selPatrol: String(设.patrolSec),
     selTarget: 设.patrolTarget,
     ...控制台字段(w),
   }
@@ -151,9 +151,9 @@ async function 维护数据(scope, caps) {
 
 /** 拼给模型看的一句话：参数已经填好，照着建就行。 */
 function 巡检指令(设, 目标) {
-  const 间隔 = 设.patrolMin
+  const 秒 = Math.max(60, Number(设.patrolSec) || 0)
   return [
-    `用 schedule_create 建一个名为「三月七巡检」的定时任务：每 ${间隔} 分钟一次，目标「${目标}」，`,
+    `用 schedule_create 建一个名为「三月七巡检」的定时任务：每 ${人类间隔(秒)}一次，目标「${目标}」，`,
     `提示词用下面这段：`,
     `\n巡检：读 python3 运行时/面板.py 的 JSON（run / last / attention，和手机面板同一份状态）。`,
     `只看这几种异常：在跑、待确认协议、待扫码登录、上次失败、跑了 90 分钟还没结束。`,
@@ -358,13 +358,13 @@ export function apply(ctx) {
       },
       'set:patrol': (scope, event) => {
         const w = 语言(event)
-        const 设 = 写设置({ patrolMin: event?.value?.value })
+        const 设 = 写设置({ patrolSec: event?.value?.value })
         return {
           patch: {
-            selPatrol: String(设.patrolMin),
-            patrolText: 设.patrolMin ? `${w.patrolEvery}${人类间隔(设.patrolMin * 60)}` : w.patrolOff,
+            selPatrol: String(设.patrolSec),
+            patrolText: 设.patrolSec ? `${w.patrolEvery}${人类间隔(设.patrolSec)}` : w.patrolOff,
           },
-          toast: 截(设.patrolMin ? w.patrolOn : w.patrolOff, 40),
+          toast: 截(设.patrolSec ? w.patrolOn : w.patrolOff, 40),
         }
       },
       'set:target': (scope, event) => {
@@ -381,7 +381,7 @@ export function apply(ctx) {
       'patrol:prompt': (scope, event) => {
         const w = 语言(event)
         const 设 = 读设置()
-        if (!设.patrolMin) return { toast: 截(w.patrolNeedInterval, 40) }
+        if (!设.patrolSec) return { toast: 截(w.patrolNeedInterval, 40) }
         return { insert: 巡检指令(设, 目标名(w)[设.patrolTarget]), toast: 截(w.promptReady, 40) }
       },
       'copy:fix': (scope, event) => {

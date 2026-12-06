@@ -7,16 +7,16 @@ import { RUNS } from './repo.js'
 const FILE = path.join(RUNS, 'settings.json')
 
 export const 默认 = Object.freeze({
-  /** 状态条多久刷新一次（秒），面板档位 30 秒 ~ 30 分钟；手改可填 15 ~ 3600。 */
-  watchdogSec: 30,
-  /** AI 巡检间隔（分钟），0 = 不用。 */
-  patrolMin: 0,
+  /** 状态条多久刷新一次（秒），15 ~ 3600。 */
+  watchdogSec: 20,
+  /** AI 巡检间隔（秒），0 = 不用；引擎定时任务最小 1 分钟。 */
+  patrolSec: 0,
   /** 巡检消息投哪儿：this_session / new_once / new。 */
   patrolTarget: 'new_once',
 })
 
 /** 允许的范围；面板给档位，AI 或手改文件可以填任意值。 */
-export const 范围 = Object.freeze({ watchdogSec: [15, 3600], patrolMin: [0, 1440] })
+export const 范围 = Object.freeze({ watchdogSec: [15, 3600], patrolSec: [0, 86400] })
 
 function 夹紧(k, v) {
   const [lo, hi] = 范围[k]
@@ -35,9 +35,11 @@ export function 读设置() {
   const 目标 = ['this_session', 'new_once', 'new'].includes(raw.patrolTarget)
     ? raw.patrolTarget
     : 默认.patrolTarget
+  // 旧版按分钟存 patrolMin；读的时候迁到 patrolSec，写回时只保留新字段。
+  const 旧秒 = Number.isFinite(Number(raw.patrolMin)) ? Math.round(Number(raw.patrolMin) * 60) : undefined
   return {
     watchdogSec: 夹紧('watchdogSec', raw.watchdogSec ?? 默认.watchdogSec),
-    patrolMin: 夹紧('patrolMin', raw.patrolMin ?? 默认.patrolMin),
+    patrolSec: 夹紧('patrolSec', raw.patrolSec ?? 旧秒 ?? 默认.patrolSec),
     patrolTarget: 目标,
   }
 }
@@ -48,9 +50,10 @@ export function 写设置(patch) {
     if (!(k in 新)) continue
     新[k] = k === 'patrolTarget' ? patch[k] : 夹紧(k, patch[k])
   }
+  const 存 = { watchdogSec: 新.watchdogSec, patrolSec: 新.patrolSec, patrolTarget: 新.patrolTarget }
   try {
     mkdirSync(RUNS, { recursive: true })
-    writeFileSync(FILE, `${JSON.stringify(新, null, 1)}\n`, 'utf8')
+    writeFileSync(FILE, `${JSON.stringify(存, null, 1)}\n`, 'utf8')
   } catch {
     return 新
   }
