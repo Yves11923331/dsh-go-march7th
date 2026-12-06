@@ -108,14 +108,15 @@ async function 控制台数据(scope, caps) {
   const s = 状态(snap, w)
   const t = 任务(picked.get(键(scope)))
   const 低功耗 = readPowerMode(repo.dir) === 'low'
-  const 失败 = Boolean(snap?.last) && ![0, 4, 5, 130, 143].includes(snap.last.code)
+  // 低功耗只是「可能的原因」，不能盖掉更具体的建议（待确认协议 / 待扫码 / 没配置）。
+  // 只在这一轮确实按失败提示时接上；超时、中断、待登录都不算识别失败。
+  const 低功耗提示 = !低功耗 ? '' : (s.hintKind === 'fail' ? w.powerFail : w.powerAside)
   return {
     statusText: s.statusText,
     lastText: s.lastText,
     doctorRows: 体检行,
     ...文本组(s),
-    hintText: !低功耗 ? s.hintText
-      : (失败 ? w.powerFail : `${s.hintText} ${w.powerAside}`.trim()),
+    hintText: [s.hintText, s.running ? '' : 低功耗提示].filter(Boolean).join(' '),
     selectedLabel: t ? `${w.picked}${t.no} ${t.name}（${t.time}）` : w.pick,
     logName: s.logName,
     ...控制台字段(w),

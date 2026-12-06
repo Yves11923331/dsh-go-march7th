@@ -349,6 +349,7 @@ export function tailTaskLog(repoDir, maxLines = 12, limit = 64 * 1024) {
       .map((x) => (x.length > 200 ? `${x.slice(0, 200)}…` : x))
     return { name: path.basename(file), lines, text: lines.join('\n') }
   } catch {
-    return { name: '', text: '' }
+    // 没日志 / 目录读不到：形状要和成功时一致，调用方会直接取 lines.length
+    return { name: '', lines: [], text: '' }
   }
 }

@@ -303,6 +303,7 @@ def main():
     保留浏览器 = args.不关浏览器
     留浏览器 = "按你的要求"
     锁文件 = 拿锁()
+    rc = None          # 没跑到 m7a 就异常时保持 None，finally 里不能拿它做退出码判断
     try:
         检查残留()
         显示进程 = None
@@ -405,7 +406,8 @@ def main():
                 else:
                     停止预热(预热)
                     说("== 浏览器已关闭 ==")
-            if 模式 == "low" and rc not in (0, 130, 143):
+            # 低功耗只可能影响识别；超时（124）、中断（130/143）是别的原因，别往画质上赖。
+            if 模式 == "low" and rc not in (0, 124, 130, 143):
                 说("提示：低功耗模式画质较低，可能是识别失败；切回标准模式重试。")
             说(f"日志: {日志}")
             return rc
@@ -505,7 +507,7 @@ def 停止预热(预热):
 
 
 if __name__ == "__main__":
-    rc = 0
+    rc = 1            # 非正常返回时状态文件不能再写「成功」
     try:
         rc = main()
     except 启动失败 as e:
@@ -514,6 +516,9 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\n已中断", file=sys.stderr)
         rc = 130
+    except Exception as e:                      # noqa: BLE001 —— 兜底也要把真实退出码写回状态文件
+        print(f"\n[异常] {type(e).__name__}: {e}", file=sys.stderr)
+        rc = 1
     finally:
         if 状态已开始:
             写状态(结束=int(time.time()), 码=rc)
