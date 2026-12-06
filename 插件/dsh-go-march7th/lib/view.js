@@ -73,11 +73,12 @@ const WORDS = {
     setupHint2: '跑一次修复命令，再回来点刷新；只改路径也行：运行时/本机路径.yaml 五条。',
     setupCmd: 'python3 运行时/体检.py --修复',
     settingsTitle: '自动化',
+    groupClean: '清理', groupLogin: '登录态', groupSettings: '设置',
     watchdogRow: '看门狗', patrolRow: 'AI 巡检', targetRow: '投到',
     wdEvery: '状态条每 ', patrolEvery: '每 ', patrolOff: '关', patrolOn: '巡检已设置',
     targetHere: '当前对话', targetDedicated: '专用会话', targetFresh: '每次新建', targetBad: '这个目标不认识',
     genPrompt: '生成巡检指令', promptReady: '指令已放进输入框，点发送让 AI 建', patrolNeedInterval: '先选一个巡检间隔',
-    wdHint: '看门狗 = 状态条多久去读一次仓库状态；15 秒 ~ 60 分钟，档位不合适就直接跟 AI 说数字。',
+    wdHint: '看门狗＝状态条刷新间隔；改完立即生效。',
     patrolHint: '巡检只能由 AI 建（插件叫不醒模型）：选好间隔和目标，点生成指令再发送。',
     doctor: '体检 依赖 / 浏览器 / 后端', doctorD: '缺什么会列出来；修复用上面那条命令',
     doctoring: '体检中', doctorOk: '全部就绪', doctorErr: '体检没跑起来',
@@ -164,11 +165,12 @@ const WORDS = {
     setupHint2: 'Run the fix command once, then tap Refresh. Or edit 运行时/本机路径.yaml.',
     setupCmd: 'python3 运行时/体检.py --修复',
     settingsTitle: 'Automation',
+    groupClean: 'Cleanup', groupLogin: 'Login', groupSettings: 'Settings',
     watchdogRow: 'Watchdog', patrolRow: 'AI patrol', targetRow: 'Deliver to',
     wdEvery: 'Strip every ', patrolEvery: 'Every ', patrolOff: 'off', patrolOn: 'Patrol set',
     targetHere: 'this chat', targetDedicated: 'dedicated chat', targetFresh: 'new each time', targetBad: 'Unknown target',
     genPrompt: 'Make patrol prompt', promptReady: 'Prompt placed in composer', patrolNeedInterval: 'Pick a patrol interval first',
-    wdHint: 'Watchdog = how often the strip rereads state; 15s to 60min. Ask the AI for other numbers.',
+    wdHint: 'Watchdog = how often the status strip refreshes.',
     patrolHint: 'Only the AI can create a patrol (plugins cannot wake the model): pick interval and target, then make the prompt.',
     doctor: 'Check deps / browser / backend', doctorD: 'Lists what is missing',
     doctoring: 'Checking', doctorOk: 'All ready', doctorErr: 'Check did not run',
@@ -294,64 +296,15 @@ export function logView(caps) {
   }
 }
 
-/** 维护：存储与登录态。清理是日常动作（脚本自己也会清），直接执行；
- *  恢复登录态会用备份覆盖 Cookies，走两步确认。 */
+/** 维护：状态 + 快捷动作在上，清理 / 登录态 / 设置折叠收纳，避免一屏堆满。 */
 export function maintView(caps, armed = null) {
   const w = words(caps)
-  const children = [
-    {
-      type: 'keyValue',
-      items: [kv(w.statusRow, 'data.statusText'), kv(w.storageRow, 'data.storageText'),
-        kvt(w.loginRow, 'data.loginText', 'data.loginTone'), kv(w.backupRow, 'data.backupText')],
-    },
-    { type: 'list', items: [{ title: w.doctor, subtitle: w.doctorD, action: 'doctor' }] },
-    { type: 'text', text: w.cleanHint, tone: 'muted' },
-    {
-      type: 'list',
-      items: [
-        { title: w.c1, subtitle: w.c1d, action: 'clean:status' },
-        { title: w.c2, subtitle: w.c2d, action: 'clean:daily' },
-        { title: w.c3, subtitle: w.c3d, action: 'clean:image' },
-        { title: w.c4, subtitle: w.c4d, action: 'clean:full' },
-      ],
-    },
-    { type: 'text', text: w.settingsTitle, tone: 'muted' },
-    {
-      type: 'keyValue',
-      items: [kv(w.watchdogRow, 'data.watchdogText'), kv(w.patrolRow, 'data.patrolText'),
-        kv(w.targetRow, 'data.targetText')],
-    },
-    {
-      type: 'options',
-      id: 'set:watchdog',
-      selected: { $: 'data.selWatchdog' },
-      options: [
-        { label: '15s', value: '15' }, { label: '30s', value: '30' },
-        { label: '1m', value: '60' }, { label: '5m', value: '300' },
-        { label: '15m', value: '900' }, { label: '1h', value: '3600' },
-      ],
-    },
-    {
-      type: 'options',
-      id: 'set:patrol',
-      selected: { $: 'data.selPatrol' },
-      options: [
-        { label: w.patrolOff, value: '0' }, { label: '15m', value: '15' },
-        { label: '30m', value: '30' }, { label: '1h', value: '60' },
-        { label: '2h', value: '120' }, { label: '6h', value: '360' },
-      ],
-    },
-    {
-      type: 'options',
-      id: 'set:target',
-      selected: { $: 'data.selTarget' },
-      options: [
-        { label: w.targetHere, value: 'this_session' },
-        { label: w.targetDedicated, value: 'new_once' },
-        { label: w.targetFresh, value: 'new' },
-      ],
-    },
-    { type: 'actions', items: [{ label: w.genPrompt, action: 'patrol:prompt' }] },
+  const 能折叠 = Array.isArray(caps?.components) && caps.components.includes('collapsible')
+  const 组 = (label, children) => (能折叠
+    ? { type: 'collapsible', label, expanded: false, children }
+    : { type: 'stack', title: label, children })
+
+  const 登录组 = [
     { type: 'text', text: w.loginHint, tone: 'muted' },
     {
       type: 'list',
@@ -362,20 +315,78 @@ export function maintView(caps, armed = null) {
     },
   ]
   if (armed?.kind === 'restore') {
-    children.push({ type: 'callout', text: w.restoreConfirmHint, tone: 'warn' })
-    children.push({ type: 'confirm', id: 'do:restore', confirmLabel: w.confirmRestore, cancelLabel: w.cancel })
+    登录组.push({ type: 'callout', text: w.restoreConfirmHint, tone: 'warn' })
+    登录组.push({ type: 'confirm', id: 'do:restore', confirmLabel: w.confirmRestore, cancelLabel: w.cancel })
   }
-  // 开/关控制台合成一个开关；关浏览器是另一件事，留在旁边。
-  children.push({
-    type: 'list',
-    items: [
-      { title: { $: 'data.consoleLabel' }, subtitle: { $: 'data.consoleDesc' }, action: 'console:toggle' },
-      { title: w.closeBrowser, subtitle: w.closeBrowserD, action: 'browser:close' },
+
+  return {
+    v: 2,
+    type: 'stack',
+    title: w.maintTitle,
+    children: [
+      {
+        type: 'keyValue',
+        items: [kv(w.statusRow, 'data.statusText'), kvt(w.loginRow, 'data.loginText', 'data.loginTone'),
+          kv(w.storageRow, 'data.storageText'), kv(w.backupRow, 'data.backupText')],
+      },
+      {
+        type: 'list',
+        items: [
+          { title: { $: 'data.consoleLabel' }, subtitle: { $: 'data.consoleDesc' }, action: 'console:toggle' },
+          { title: w.closeBrowser, subtitle: w.closeBrowserD, action: 'browser:close' },
+          { title: w.doctor, subtitle: w.doctorD, action: 'doctor' },
+        ],
+      },
+      组(w.groupClean, [
+        { type: 'text', text: w.cleanHint, tone: 'muted' },
+        {
+          type: 'list',
+          items: [
+            { title: w.c1, subtitle: w.c1d, action: 'clean:status' },
+            { title: w.c2, subtitle: w.c2d, action: 'clean:daily' },
+            { title: w.c3, subtitle: w.c3d, action: 'clean:image' },
+            { title: w.c4, subtitle: w.c4d, action: 'clean:full' },
+          ],
+        },
+      ]),
+      组(w.groupLogin, 登录组),
+      组(w.groupSettings, [
+        { type: 'text', text: { $: 'data.watchdogText' }, tone: 'muted' },
+        {
+          type: 'options',
+          id: 'set:watchdog',
+          selected: { $: 'data.selWatchdog' },
+          options: [
+            { label: '30s', value: '30' }, { label: '2m', value: '120' },
+            { label: '5m', value: '300' }, { label: '30m', value: '1800' },
+          ],
+        },
+        { type: 'text', text: { $: 'data.patrolText' }, tone: 'muted' },
+        {
+          type: 'options',
+          id: 'set:patrol',
+          selected: { $: 'data.selPatrol' },
+          options: [
+            { label: w.patrolOff, value: '0' }, { label: '30m', value: '30' },
+            { label: '1h', value: '60' }, { label: '2h', value: '120' },
+            { label: '6h', value: '360' },
+          ],
+        },
+        { type: 'text', text: { $: 'data.targetText' }, tone: 'muted' },
+        {
+          type: 'options',
+          id: 'set:target',
+          selected: { $: 'data.selTarget' },
+          options: [
+            { label: w.targetHere, value: 'this_session' },
+            { label: w.targetDedicated, value: 'new_once' },
+            { label: w.targetFresh, value: 'new' },
+          ],
+        },
+        { type: 'text', text: w.patrolHint, tone: 'muted' },
+        { type: 'actions', items: [{ label: w.genPrompt, action: 'patrol:prompt' }] },
+      ]),
+      { type: 'actions', items: [{ label: w.refresh, action: 'refresh' }, { label: w.home, action: 'home' }] },
     ],
-  })
-  children.push({
-    type: 'actions',
-    items: [{ label: w.refresh, action: 'refresh' }, { label: w.home, action: 'home' }],
-  })
-  return { type: 'stack', title: w.maintTitle, children }
+  }
 }

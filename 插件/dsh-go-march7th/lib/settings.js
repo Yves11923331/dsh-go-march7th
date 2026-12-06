@@ -7,8 +7,8 @@ import { RUNS } from './repo.js'
 const FILE = path.join(RUNS, 'settings.json')
 
 export const 默认 = Object.freeze({
-  /** 状态条多久刷新一次（秒），15 ~ 3600。 */
-  watchdogSec: 20,
+  /** 状态条多久刷新一次（秒），面板档位 30 秒 ~ 30 分钟；手改可填 15 ~ 3600。 */
+  watchdogSec: 30,
   /** AI 巡检间隔（分钟），0 = 不用。 */
   patrolMin: 0,
   /** 巡检消息投哪儿：this_session / new_once / new。 */
