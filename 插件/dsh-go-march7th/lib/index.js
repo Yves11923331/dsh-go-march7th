@@ -123,38 +123,16 @@ async function 控制台数据(scope, caps) {
   }
 }
 
-/** 长文本按行切成 ≤size 的块，最多 max 块：面板每个 text 节点上限 2000 字。 */
-function 分块(text, size = 1200, max = 8) {
-  const out = []
-  let cur = ''
-  for (const raw of String(text || '').split('\n')) {
-    let line = raw
-    while (line.length > size) {
-      if (cur) { out.push(cur); cur = '' }
-      out.push(line.slice(0, size))
-      line = line.slice(size)
-    }
-    if (!line) continue
-    if (cur && cur.length + line.length + 1 > size) { out.push(cur); cur = '' }
-    cur = cur ? `${cur}\n${line}` : line
-    if (out.length >= max) break
-  }
-  if (cur && out.length < max) out.push(cur)
-  return out.slice(0, max)
-}
-
 function 日志数据(scope, caps) {
   const w = words(caps)
   const repo = findRepo()
-  const t = repo ? tailTaskLog(repo.dir, 160) : { name: '', lines: [], text: '' }
-  const 块 = 分块(t.text)
-  const 数据 = {
+  const t = repo ? tailTaskLog(repo.dir, 10) : { name: '', lines: [], text: '' }
+  // 面板只给最近 10 行；全文在控制台的「日志」页（看全文按钮会复制地址）。
+  return {
     logName: t.name ? `${w.latestLog} ${t.name}` : '',
     empty: t.lines.length ? '' : w.emptyLog,
+    p1: String(t.text || '').slice(-1900),
   }
-  // 列表每条只显示一行、长行会被截断；改用 text 节点才能换行看全
-  for (let i = 0; i < 8; i += 1) 数据[`p${i + 1}`] = 块[i] || ''
-  return 数据
 }
 
 async function 维护数据(scope, caps) {
@@ -264,7 +242,8 @@ export function apply(ctx) {
           }
           return {
             copy: `${CONSOLE_URL}?t=${encodeURIComponent(token)}${hash || ''}`,
-            toast: 截(hash ? w.loginOpened : w.webOpened, 40),
+            toast: 截(hash === '#login' ? w.loginOpened
+              : hash === '#logs' ? w.logOpened : w.webOpened, 40),
             patch: 控制台字段(w, true),
           }
         },
@@ -323,6 +302,24 @@ export function apply(ctx) {
           return { toast: 截(w.consoleAlready, 40), patch: 控制台字段(w, true) }
         }
         return 开控制台(scope, event, '#login')
+      },
+      // 日志页直达：面板只给最近 10 行，全文在控制台的「日志」页。
+      'console:logs': (scope, event) => {
+        const w = 语言(event)
+        if (控制台启动中 && Date.now() < 控制台期望到) return { toast: 截(w.consoleBusy, 40) }
+        控制台启动中 = false
+        if (consolePid()) {
+          const token = readConsoleToken()
+          if (token) {
+            return {
+              copy: `${CONSOLE_URL}?t=${encodeURIComponent(token)}#logs`,
+              toast: 截(w.logOpened, 40),
+              patch: 控制台字段(w, true),
+            }
+          }
+          return { toast: 截(w.consoleAlready, 40), patch: 控制台字段(w, true) }
+        }
+        return 开控制台(scope, event, '#logs')
       },
       // 初次登录：把引导指令放进输入框（发不发送由用户决定）。
       'login:guide': (scope, event) => {
