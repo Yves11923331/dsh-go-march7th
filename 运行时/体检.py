@@ -282,13 +282,13 @@ def check_backend(upstream_dir):
         return "?", f"读不到（{e}）"
 
 
-def 上游版本(上游目录):
-    """上游对照：当前 git 版本 vs 运行时/上游基线.yaml 里「验证过的那版」。
+def 小助手版本(小助手目录):
+    """版本对照：当前 git 版本 vs 运行时/小助手版本.yaml 里「验证过的那版」。
 
-    只提示、不算失败——上游更新不等于坏，只说明任务 id、配置键这些假设要重新核对。
+    只提示、不算失败——小助手更新不等于坏，只说明任务 id、配置键这些假设要重新核对。
     """
     try:
-        r = subprocess.run(["git", "-C", str(上游目录), "rev-parse", "--short", "HEAD"],
+        r = subprocess.run(["git", "-C", str(小助手目录), "rev-parse", "--short", "HEAD"],
                            capture_output=True, text=True, timeout=10)
         sha = (r.stdout or "").strip()
     except (OSError, subprocess.TimeoutExpired):
@@ -297,16 +297,16 @@ def 上游版本(上游目录):
         return "读不到 git 版本（可能不是 git 安装）", ""
     try:
         from ruamel.yaml import YAML
-        基线 = (YAML(typ="safe").load((ROOT / "运行时" / "上游基线.yaml").read_text(encoding="utf-8")) or {}).get("commit", "")
+        基线 = (YAML(typ="safe").load((ROOT / "运行时" / "小助手版本.yaml").read_text(encoding="utf-8")) or {}).get("commit", "")
     except Exception:
         基线 = ""
     基线 = str(基线 or "").strip()
     if not 基线:
-        return f"{sha}（未记录基线）", "确认这版能跑后，把 commit 写进 运行时/上游基线.yaml"
+        return f"{sha}（未记录基线）", "确认这版能跑后，把 commit 写进 运行时/小助手版本.yaml"
     if sha == 基线:
         return f"{sha}（与基线一致）", ""
-    return (f"{sha}（基线 {基线}，上游已更新）",
-            "上游更新过：跑一次「界面自检」，再核对 任务表 的 id 与 预热 的注入参数")
+    return (f"{sha}（基线 {基线}，小助手版本变了）",
+            "小助手版本变了：跑一次「界面自检」，再核对 任务表 的 id 与 预热 的注入参数")
 
 
 def 检查(args, m):
@@ -355,8 +355,8 @@ def 检查(args, m):
     rows.append({"id": "March7thAssistant", "ok": ok, "detail": args.upstream_dir,
                  "hint": "" if ok else "按清单 clone 上游仓库"})
     if ok:
-        详情, 提示 = 上游版本(args.upstream_dir)
-        rows.append({"id": "上游版本", "ok": True, "detail": 详情, "hint": 提示})
+        详情, 提示 = 小助手版本(args.upstream_dir)
+        rows.append({"id": "三月七小助手版本", "ok": True, "detail": 详情, "hint": 提示})
 
     后端, 后端详情 = check_backend(args.upstream_dir)
     rows.append({"id": "m7a 后端", "ok": 后端 == "cloud", "detail": 后端详情,
