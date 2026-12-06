@@ -2,7 +2,8 @@
 // 插件目录是链接进 profile 的，删掉插件目录就没了，所以状态文件也放这里。
 import { spawn } from 'node:child_process'
 import {
-  chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync,
+  chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync,
+  renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -299,4 +300,33 @@ export function tasksCache() {
 
 export function updateTasks(tasks) {
   if (Array.isArray(tasks) && tasks.length > 0) writeJson(TASKS_FILE, tasks)
+}
+
+
+/** 和网页控制台「日志」页读同一份：运行时/日志 下最新的任务日志，兜底 控制台.log。
+ *  只读尾部 64KB，避免把几十 MB 的日志拉进来；去 ANSI、截断超长行。 */
+export function tailTaskLog(repoDir, maxLines = 12, limit = 64 * 1024) {
+  const dir = path.join(repoDir, '运行时', '日志')
+  let file = ''
+  try {
+    const logs = readdirSync(dir).filter((f) => f.endsWith('.log') && f !== '控制台.log')
+    if (logs.length) {
+      logs.sort((a, b) => statSync(path.join(dir, b)).mtimeMs - statSync(path.join(dir, a)).mtimeMs)
+      file = path.join(dir, logs[0])
+    } else {
+      file = path.join(dir, '控制台.log')
+    }
+    const size = statSync(file).size
+    const n = Math.min(size, limit)
+    const buf = Buffer.alloc(n)
+    const fd = openSync(file, 'r')
+    try { readSync(fd, buf, 0, n, Math.max(0, size - limit)) } finally { closeSync(fd) }
+    const text = buf.toString('utf8').replace(/\x1b\[[0-9;]*m/g, '')
+    const lines = text.split(/\r?\n/).filter((x) => x.length)
+      .slice(-maxLines)
+      .map((x) => (x.length > 200 ? `${x.slice(0, 200)}…` : x))
+    return { name: path.basename(file), lines, text: lines.join('\n') }
+  } catch {
+    return { name: '', text: '' }
+  }
 }

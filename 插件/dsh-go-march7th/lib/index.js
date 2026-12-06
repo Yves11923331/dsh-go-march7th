@@ -8,7 +8,7 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import {
   RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readConsoleToken, readLockPid, run,
-  stopConsole, taggedBrowserPids,
+  stopConsole, taggedBrowserPids, tailTaskLog,
 } from './repo.js'
 import {
   任务, 任务表, 快照, 作废, 唤醒, 订阅状态, 条文案, 截, 记启动, 状态, 配置, 键,
@@ -119,14 +119,15 @@ async function 控制台数据(scope, caps) {
   }
 }
 
-async function 日志数据(scope, caps) {
+function 日志数据(scope, caps) {
   const w = words(caps)
-  const snap = await 快照()
-  const lines = Array.isArray(snap?.log?.tail) ? snap.log.tail.slice(-40) : []
+  const repo = findRepo()
+  const t = repo ? tailTaskLog(repo.dir, 10) : { name: '', lines: [] }
   return {
-    logName: snap?.log?.name ? `${w.latestLog} ${snap.log.name}` : '',
-    empty: lines.length === 0 ? w.emptyLog : '',
-    lines: lines.map((t) => ({ title: t })),
+    logName: t.name ? `${w.latestLog} ${t.name}` : '',
+    empty: t.lines.length ? '' : w.emptyLog,
+    // 每行截短一点，固定 10 行，列表不会把面板撑高
+    lines: t.lines.map((x) => ({ title: x.length > 90 ? `${x.slice(0, 90)}…` : x })),
   }
 }
 
@@ -488,12 +489,17 @@ export function apply(ctx) {
       view: (scope, caps) => logView(caps),
       data: (scope, emit, caps) => {
         let stopped = false
-        const push = async () => {
-          const data = await 日志数据(scope, caps)
-          if (!stopped) emit(data)
+        let last = null
+        const push = () => {
+          if (stopped) return
+          const data = 日志数据(scope, caps)
+          const key = `${data.logName}|${JSON.stringify(data.lines)}`
+          if (key === last) return          // 没变化就不推，省电
+          last = key
+          emit(data)
         }
-        void push()
-        const timer = setInterval(() => { void push() }, 15_000)
+        push()
+        const timer = setInterval(push, 1000)   // 实时；和网页控制台同一份日志
         return () => {
           stopped = true
           clearInterval(timer)

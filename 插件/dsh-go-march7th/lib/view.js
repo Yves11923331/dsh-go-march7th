@@ -19,7 +19,7 @@ const WORDS = {
     loading: '还没读到任务表。点「刷新」；一直这样就看 运行时/面板.py 能不能单独跑。',
     noRepo: '没找到 dsh-go-march7th 仓库。设 M7A_DIR 指向它，或放到 ~/workspace/dsh-go-march7th。',
     noRepoShort: '没找到 dsh-go-march7th 仓库',
-    logTitle: '运行日志', logHint: '最近一份日志；跑任务时面板每 15 秒刷一次。',
+    logTitle: '运行日志', logHint: '实时显示最后 10 行；和网页控制台读同一份日志。',
     latestLog: '日志：', emptyLog: '还没有日志。',
     maintTitle: '维护',
     cleanHint: '清理只动截图 / 日志 / 缓存，登录态不在删除范围。',
@@ -110,7 +110,7 @@ const WORDS = {
     loading: 'Task list not loaded yet. Tap Refresh.',
     noRepo: 'dsh-go-march7th repo not found. Set M7A_DIR or clone to ~/workspace/dsh-go-march7th.',
     noRepoShort: 'dsh-go-march7th repo not found',
-    logTitle: 'Run log', logHint: 'Latest log; refreshes every 15s while running.',
+    logTitle: 'Run log', logHint: 'Last 10 lines, live; same file as the web console.',
     latestLog: 'Log: ', emptyLog: 'No log yet.',
     maintTitle: 'Maintenance',
     cleanHint: 'Cleanup only touches screenshots, logs, cache; cookies are never deleted.',
@@ -277,7 +277,8 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
   return { type: 'stack', title: w.title, children }
 }
 
-/** 日志：整段尾巴，列表项由 data.lines 推。 */
+/** 日志：固定 10 行。视图 API 没有定高滚动容器，所以用「固定行数 + 每秒换内容」
+ *  让日志在框里流动，而不是把面板越撑越高。 */
 export function logView(caps) {
   const w = words(caps)
   return {
