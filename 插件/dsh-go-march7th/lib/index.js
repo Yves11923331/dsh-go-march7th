@@ -123,16 +123,38 @@ async function 控制台数据(scope, caps) {
   }
 }
 
+/** 长文本按行切成 ≤size 的块，最多 max 块：面板每个 text 节点上限 2000 字。 */
+function 分块(text, size = 1200, max = 8) {
+  const out = []
+  let cur = ''
+  for (const raw of String(text || '').split('\n')) {
+    let line = raw
+    while (line.length > size) {
+      if (cur) { out.push(cur); cur = '' }
+      out.push(line.slice(0, size))
+      line = line.slice(size)
+    }
+    if (!line) continue
+    if (cur && cur.length + line.length + 1 > size) { out.push(cur); cur = '' }
+    cur = cur ? `${cur}\n${line}` : line
+    if (out.length >= max) break
+  }
+  if (cur && out.length < max) out.push(cur)
+  return out.slice(0, max)
+}
+
 function 日志数据(scope, caps) {
   const w = words(caps)
   const repo = findRepo()
-  const t = repo ? tailTaskLog(repo.dir, 10) : { name: '', lines: [] }
-  return {
+  const t = repo ? tailTaskLog(repo.dir, 160) : { name: '', lines: [], text: '' }
+  const 块 = 分块(t.text)
+  const 数据 = {
     logName: t.name ? `${w.latestLog} ${t.name}` : '',
     empty: t.lines.length ? '' : w.emptyLog,
-    // 每行截短一点，固定 10 行，列表不会把面板撑高
-    lines: t.lines.map((x) => ({ title: x.length > 90 ? `${x.slice(0, 90)}…` : x })),
   }
+  // 列表每条只显示一行、长行会被截断；改用 text 节点才能换行看全
+  for (let i = 0; i < 8; i += 1) 数据[`p${i + 1}`] = 块[i] || ''
+  return 数据
 }
 
 async function 维护数据(scope, caps) {
@@ -256,6 +278,14 @@ export function apply(ctx) {
       },
       home: () => ({ open: 'panel:console' }),
       logs: () => ({ open: 'panel:logs' }),
+      // 面板显示有限，给一份完整日志到剪贴板（bridge 的 copy 上限 8000 字）
+      'log:copy': (scope, event) => {
+        const w = 语言(event)
+        const repo = findRepo()
+        const t = repo ? tailTaskLog(repo.dir, 400) : { text: '' }
+        if (!t.text) return { toast: 截(w.emptyLog, 40) }
+        return { copy: t.text.slice(-7900), toast: 截(w.logCopied, 40) }
+      },
       maint: () => ({ open: 'panel:maint' }),
       // 网页控制台开关：没开就起服务并把地址复制到剪贴板（桥只允许 https，
       // 本地 http 打不开浏览器）；已经在跑就再点一下关掉，不用记两个按钮。

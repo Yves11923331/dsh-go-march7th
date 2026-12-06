@@ -9,6 +9,7 @@ const WORDS = {
     picked: '已选：',
     start: '开始运行', stop: '停止', logs: '日志', maint: '维护',
     refresh: '刷新', home: '回主控', web: '开控制台', locked: '跑不了', task: '任务',
+    logCopy: '复制全文', logCopied: '日志已复制',
     repoUpstream: '上游 · 三月七小助手', repoOurs: '本项目 · dsh-go-march7th',
     repoNote: '上游与本项目均为 GPL-3.0；只做启动编排，不含上游代码。',
     askAi: '不会用？在对话里问 AI，它会按仓库里的使用指南带你走。',
@@ -19,7 +20,7 @@ const WORDS = {
     loading: '还没读到任务表。点「刷新」；一直这样就看 运行时/面板.py 能不能单独跑。',
     noRepo: '没找到 dsh-go-march7th 仓库。设 M7A_DIR 指向它，或放到 ~/workspace/dsh-go-march7th。',
     noRepoShort: '没找到 dsh-go-march7th 仓库',
-    logTitle: '运行日志', logHint: '实时显示最后 10 行；和网页控制台读同一份日志。',
+    logTitle: '运行日志', logHint: '显示最新日志；看不全可点「复制全文」。',
     latestLog: '日志：', emptyLog: '还没有日志。',
     maintTitle: '维护',
     cleanHint: '清理只动截图 / 日志 / 缓存，登录态不在删除范围。',
@@ -105,6 +106,7 @@ const WORDS = {
     picked: 'Selected: ',
     start: 'Run', stop: 'Stop', logs: 'Log', maint: 'Maint',
     refresh: 'Refresh', home: 'Back', web: 'Web console', locked: 'locked', task: 'task',
+    logCopy: 'Copy all', logCopied: 'Log copied',
     repoUpstream: 'Upstream · March7thAssistant', repoOurs: 'This repo · dsh-go-march7th',
     repoNote: 'Upstream and this repo are GPL-3.0; orchestration only, no upstream code.',
     askAi: 'Not sure? Ask the AI in chat; it follows the repo usage guide.',
@@ -115,7 +117,7 @@ const WORDS = {
     loading: 'Task list not loaded yet. Tap Refresh.',
     noRepo: 'dsh-go-march7th repo not found. Set M7A_DIR or clone to ~/workspace/dsh-go-march7th.',
     noRepoShort: 'dsh-go-march7th repo not found',
-    logTitle: 'Run log', logHint: 'Last 10 lines, live; same file as the web console.',
+    logTitle: 'Run log', logHint: 'Latest log lines; tap Copy all for the full text.',
     latestLog: 'Log: ', emptyLog: 'No log yet.',
     maintTitle: 'Maintenance',
     cleanHint: 'Cleanup only touches screenshots, logs, cache; cookies are never deleted.',
@@ -287,8 +289,8 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
   return { type: 'stack', title: w.title, children }
 }
 
-/** 日志：固定 10 行。视图 API 没有定高滚动容器，所以用「固定行数 + 每秒换内容」
- *  让日志在框里流动，而不是把面板越撑越高。 */
+/** 日志：整段文本（8 个 text 节点，每段 ≤1200 字）。
+ *  列表每条只显示一行、长行会被截断，所以改成能换行的 text。 */
 export function logView(caps) {
   const w = words(caps)
   return {
@@ -298,8 +300,18 @@ export function logView(caps) {
       { type: 'text', text: w.logHint, tone: 'muted' },
       { type: 'text', text: { $: 'data.logName' } },
       { type: 'text', text: { $: 'data.empty' }, tone: 'muted' },
-      { type: 'list', items: { $: 'data.lines' } },
-      { type: 'actions', items: [{ label: w.refresh, action: 'refresh' }, { label: w.home, action: 'home' }] },
+      // 8 段 text：每段 ≤1200 字，能换行显示整行，不会被列表的单行截断
+      ...Array.from({ length: 8 }, (_, i) => ({
+        type: 'text', text: { $: `data.p${i + 1}` }, style: { size: 'mono' },
+      })),
+      {
+        type: 'actions',
+        items: [
+          { label: w.refresh, action: 'refresh' },
+          { label: w.logCopy, action: 'log:copy' },
+          { label: w.home, action: 'home' },
+        ],
+      },
     ],
   }
 }
