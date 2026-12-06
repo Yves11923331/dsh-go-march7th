@@ -7,8 +7,8 @@
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import {
-  RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readConsoleToken, readLockPid, run,
-  stopConsole, taggedBrowserPids, tailTaskLog,
+  RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readConsoleToken, readLockPid,
+  readPowerMode, run, stopConsole, taggedBrowserPids, tailTaskLog, writePowerMode,
 } from './repo.js'
 import {
   任务, 任务表, 快照, 作废, 唤醒, 订阅状态, 条文案, 截, 记启动, 状态, 配置, 键,
@@ -107,12 +107,15 @@ async function 控制台数据(scope, caps) {
   const snap = await 快照()
   const s = 状态(snap, w)
   const t = 任务(picked.get(键(scope)))
+  const 低功耗 = readPowerMode(repo.dir) === 'low'
+  const 失败 = Boolean(snap?.last) && ![0, 4, 5, 130, 143].includes(snap.last.code)
   return {
     statusText: s.statusText,
     lastText: s.lastText,
     doctorRows: 体检行,
     ...文本组(s),
-    hintText: s.hintText,
+    hintText: !低功耗 ? s.hintText
+      : (失败 ? w.powerFail : `${s.hintText} ${w.powerAside}`.trim()),
     selectedLabel: t ? `${w.picked}${t.no} ${t.name}（${t.time}）` : w.pick,
     logName: s.logName,
     ...控制台字段(w),
@@ -136,11 +139,13 @@ async function 维护数据(scope, caps) {
   const snap = await 快照()
   const s = 状态(snap, w)
   const 设 = 读设置()
+  const repo = findRepo()
   return {
     ...文本组(s),
     statusText: s.statusText,
     selPatrol: String(设.patrolSec),
     selTarget: 设.patrolTarget,
+    selPower: repo ? readPowerMode(repo.dir) : 'standard',
     ...控制台字段(w),
   }
 }
@@ -341,6 +346,16 @@ export function apply(ctx) {
               patch: { doctorRows: 体检行 },
             }
           },
+        }
+      },
+      'set:power': (scope, event) => {
+        const w = 语言(event)
+        const repo = findRepo()
+        if (!repo) return { toast: 截(w.noRepoShort, 40) }
+        const 值 = writePowerMode(repo.dir, event?.value?.value === 'low' ? 'low' : 'standard')
+        return {
+          patch: { selPower: 值 },
+          toast: 截(值 === 'low' ? w.powerLowToast : w.powerStdToast, 40),
         }
       },
       'set:patrol': (scope, event) => {

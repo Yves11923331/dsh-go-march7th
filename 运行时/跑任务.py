@@ -30,6 +30,18 @@ import 任务表 as 表  # noqa: E402
 
 CONF = HERE / "本机路径.yaml"
 LOG_DIR = HERE / "日志"
+功耗文件 = HERE / ".功耗.json"
+画质档 = {"standard": "0", "low": "2"}
+模式名 = {"standard": "标准", "low": "低功耗"}
+
+
+def 读功耗模式():
+    """面板写的偏好：low = 降画质省电（标清）；读不到按标准。"""
+    try:
+        d = json.loads(功耗文件.read_text(encoding="utf-8"))
+        return "low" if d.get("mode") == "low" else "standard"
+    except (OSError, ValueError):
+        return "standard"
 LOCK = HERE / ".运行锁"
 # 谁在跑、跑的是哪个：任何入口（面板/AI/网页控制台）都写这一份，插件只读。
 任务状态 = HERE / ".当前任务.json"
@@ -256,10 +268,14 @@ def main():
     ap.add_argument("--超时", type=int, default=120, help="任务总超时（分钟），默认 120")
     ap.add_argument("--不关浏览器", action="store_true",
                     help="跑完留着浏览器方便人工接手（下次跑任务前要先关掉它）")
-    ap.add_argument("--画质", default="0", choices=["0", "1", "2", "3"])
+    ap.add_argument("--画质", default=None, choices=["0", "1", "2", "3"],
+                    help="不传就按面板的功耗模式：标准=0，低功耗=2")
     ap.add_argument("--来源", default="cli", choices=["cli", "ai", "panel", "web"],
                     help="谁起的（写进 .当前任务.json，方便事后查）")
     args = ap.parse_args()
+    模式 = 读功耗模式()
+    画质 = args.画质 if args.画质 is not None else 画质档[模式]
+    args.画质 = 画质
 
     if getattr(args, "列表") and args.任务:
         raise 启动失败("--列表 和任务名不能一起用：要列表就别给任务。")
@@ -305,6 +321,10 @@ def main():
                 fh.write(msg + "\n")
                 fh.flush()
                 print(msg, flush=True)
+            说(f"== 功耗模式：{模式名[模式]}（画质 {画质}）==")
+            if 模式 == "low":
+                说("提示：低功耗模式用标清画质省电，截图识别可能下降；任务失败可切回标准模式重试。")
+            fh.flush()
             清理旧文件(float(conf.get("截图上限MB", 50)))
             fh.flush()
             说("== 预热：注入中文/画质 + 恢复登录态 + 打开云游戏 ==")
@@ -385,6 +405,8 @@ def main():
                 else:
                     停止预热(预热)
                     说("== 浏览器已关闭 ==")
+            if 模式 == "low" and rc not in (0, 130, 143):
+                说("提示：低功耗模式画质较低，可能是识别失败；切回标准模式重试。")
             说(f"日志: {日志}")
             return rc
     finally:

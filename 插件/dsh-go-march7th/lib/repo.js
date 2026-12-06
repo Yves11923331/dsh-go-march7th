@@ -303,6 +303,28 @@ export function updateTasks(tasks) {
 }
 
 
+/** 功耗模式：standard = 超清（画质 0），low = 标清（画质 2）。 */
+export function readPowerMode(repo) {
+  try {
+    const d = JSON.parse(readFileSync(path.join(repo, '运行时', '.功耗.json'), 'utf8'))
+    return d.mode === 'low' ? 'low' : 'standard'
+  } catch {
+    return 'standard'
+  }
+}
+
+export function writePowerMode(repo, mode) {
+  const m = mode === 'low' ? 'low' : 'standard'
+  try {
+    const f = path.join(repo, '运行时', '.功耗.json')
+    mkdirSync(path.dirname(f), { recursive: true })
+    writeFileSync(f, `${JSON.stringify({ mode: m })}\n`, 'utf8')
+  } catch {
+    // 写不进去就让跑任务.py 按标准模式跑
+  }
+  return m
+}
+
 /** 和网页控制台「日志」页读同一份：运行时/日志 下最新的任务日志，兜底 控制台.log。
  *  只读尾部 64KB，避免把几十 MB 的日志拉进来；去 ANSI、截断超长行。 */
 export function tailTaskLog(repoDir, maxLines = 12, limit = 64 * 1024) {
