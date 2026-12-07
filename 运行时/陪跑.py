@@ -119,6 +119,8 @@ class 记录:
         except OSError:
             pass
         self._写摘要()
+        # 状态文件也要跟着走，否则面板上的「事件 N 条 / 自愈 N 次」一直停在开场。
+        self._写状态("需介入" if self.需介入 else "观察中")
         print(f"[{e['时间'][11:]}] {类型}：{说明}" + (f"（{动作}{结果}）" if 动作 else ""),
               flush=True)
         return e
