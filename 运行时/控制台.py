@@ -317,16 +317,28 @@ li.disabled .tname,li.disabled .tmeta{color:var(--muted);opacity:.6}
 .info{color:var(--info)}.dim{color:var(--muted)}
 #v-view{align-items:center}
 #v-view .view-title{font-size:13px;color:var(--muted);padding:2px 2px 8px}
-#screen{width:100%;max-width:1000px;aspect-ratio:16/9;max-height:calc(100vh - 230px);
-  background:var(--term);border:1px solid var(--line);border-radius:12px;overflow:hidden;
-  line-height:0;display:grid;place-items:center;margin:0 auto;
-  box-shadow:0 10px 30px rgba(0,0,0,.16)}
+#screen{position:relative;width:100%;max-width:1000px;aspect-ratio:16/9;
+  max-height:max(200px,calc(100vh - 230px));background:var(--term);border:1px solid var(--line);
+  border-radius:12px;overflow:hidden;line-height:0;display:grid;place-items:center;
+  margin:0 auto;box-shadow:0 10px 30px rgba(0,0,0,.16)}
 #screen img{width:100%;height:100%;object-fit:contain;display:block}
 #screen .hint{line-height:1.5;color:var(--muted)}
 #vcap{font-size:12px;color:var(--muted);padding:8px 2px;display:flex;gap:6px;
   align-items:center;justify-content:center}
+.vbar{display:flex;gap:10px;align-items:center;justify-content:center;
+  padding:0 2px 8px;flex-wrap:wrap}
+.vact{border:1px solid var(--line);background:color-mix(in srgb,var(--fg) 4%,var(--panel));
+  color:var(--fg);border-radius:999px;padding:8px 16px;font:13px/1 inherit;cursor:pointer;
+  transition:background .15s,border-color .15s,color .15s}
+.vact.on{background:color-mix(in srgb,var(--warn) 18%,var(--panel));
+  border-color:color-mix(in srgb,var(--warn) 55%,var(--line));color:var(--warn);font-weight:600}
+#screen.act{cursor:crosshair;border-color:color-mix(in srgb,var(--warn) 60%,var(--line));
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 18%,transparent)}
+.ripple{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;
+  border:2px solid var(--warn);pointer-events:none;animation:rip .6s ease-out forwards}
+@keyframes rip{from{opacity:.9;transform:scale(.4)}to{opacity:0;transform:scale(1.6)}}
 @media (min-width:640px){
-  #screen{max-height:calc(100vh - 210px)}
+  #screen{max-height:max(240px,calc(100vh - 210px))}
 }
 .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block}
 .hint{color:var(--muted);font-size:13px;text-align:center;padding:20px}
@@ -438,8 +450,14 @@ li.disabled .tname,li.disabled .tmeta{color:var(--muted);opacity:.6}
 .lcenter{justify-content:center}
 #taptip{text-align:center;margin-top:6px}
 @media (min-width:640px){
-  #v-login .lhero,#v-login .lscroll,#v-login #lmsg{width:100%;max-width:560px;
-    margin-left:auto;margin-right:auto}
+  #v-login .lhero,#v-login .ltabs,#v-login .lscroll,#v-login #lmsg{width:100%;
+    max-width:720px;margin-left:auto;margin-right:auto}
+}
+@media (max-height:560px) and (min-width:640px){
+  #v-login .lhero{padding:10px 12px}
+  #v-login .lscroll{gap:8px}
+  .lcard{padding:12px}
+  .lqrbox{width:min(220px,100%)}
 }
 ul.files{list-style:none;margin:0;padding:0;overflow:auto;flex:1}
 ul.files li{padding:12px 2px;border-bottom:1px solid var(--line)}
@@ -485,6 +503,10 @@ PAGE = """<!doctype html><html lang="zh" data-theme="dark"><meta charset="utf-8"
     <pre id="term"></pre>
   </section>
   <section class="view" id="v-view">
+    <div class="vbar">
+      <button id="actBtn" class="vact" onclick="toggleAct()" aria-pressed="false">主动介入</button>
+      <span id="actTip" class="muted small">关：只看画面；开：点画面 = 点游戏</span>
+    </div>
     <div id="screen"><div class="hint" id="vhint">连接游戏画面…</div></div>
     <div id="vcap"><span class="dot"></span><span id="vcaptxt">实时画面 · 约 2 帧/秒</span></div>
   </section>
@@ -804,6 +826,41 @@ function startScreen(){
   img.src='/frame?_'+Date.now();
 }
 
+// —— 主动介入：用户自己点画面 = 点游戏（不做识别，坐标由人决定） ——
+let actOn=false;
+function toggleAct(){
+  actOn=!actOn;
+  const b=document.getElementById('actBtn'), s=document.getElementById('screen');
+  b.classList.toggle('on',actOn);
+  b.setAttribute('aria-pressed',actOn?'true':'false');
+  b.textContent = actOn ? '介入中 · 点画面' : '主动介入';
+  s.classList.toggle('act',actOn);
+  document.getElementById('actTip').textContent = actOn
+    ? '已开启：点画面里的位置 = 点游戏那个位置；再点按钮关闭'
+    : '关：只看画面；开：点画面 = 点游戏';
+}
+document.getElementById('screen').addEventListener('click', async ev=>{
+  if(!actOn) return;
+  const box=document.getElementById('screen'), im=box.querySelector('img');
+  if(!im || !im.naturalWidth) return;
+  const r=im.getBoundingClientRect(), br=box.getBoundingClientRect();
+  const scale=Math.min(r.width/im.naturalWidth, r.height/im.naturalHeight);
+  const dw=im.naturalWidth*scale, dh=im.naturalHeight*scale;
+  const ox=r.left+(r.width-dw)/2, oy=r.top+(r.height-dh)/2;
+  const fx=(ev.clientX-ox)/dw, fy=(ev.clientY-oy)/dh;
+  if(fx<0||fx>1||fy<0||fy>1) return;
+  try{
+    const res=await postJSON('/screen/click',{fx,fy});
+    if(res && res.ok===false) throw new Error('浏览器没响应');
+    const dot=document.createElement('div'); dot.className='ripple';
+    dot.style.left=(ev.clientX-br.left)+'px';
+    dot.style.top=(ev.clientY-br.top)+'px';
+    box.appendChild(dot); setTimeout(()=>dot.remove(),700);
+  }catch(e){
+    document.getElementById('actTip').textContent='点击没生效：'+(e.message||e);
+  }
+});
+
 // 支持 #logs / #view 直达（方便书签和截图）
 function fromHash(){
   const h=location.hash.slice(1);
@@ -1066,6 +1123,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, '{"error":"需要访问码"}')
         if q.get("t", [""])[0]:
             self._auth_grant = True
+        if url.path == "/screen/click":
+            try:
+                body = self._body()
+                fx, fy = float(body.get("fx")), float(body.get("fy"))
+            except (ValueError, TypeError, AttributeError):
+                return self._send(400, '{"error":"坐标不对"}')
+            ok = scr.点击(fx, fy)
+            return self._send(200 if ok else 409,
+                              json.dumps({"ok": ok}, ensure_ascii=False))
         if url.path in ("/login/fill", "/login/click", "/login/tap"):
             try:
                 body = self._body()

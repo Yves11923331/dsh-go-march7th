@@ -81,6 +81,38 @@ def 抓帧(ws, 质量=55, 最宽=960):
         return None
 
 
+def 点击(fx, fy):
+    """按画面比例点一下：fx/fy 是 0~1，相对 video 矩形；返回是否成功。
+
+    给控制台「主动介入」用：用户自己看画面点，坐标由人决定，不做任何识别。
+    """
+    ws = 连()
+    if not ws:
+        return False
+    try:
+        rect = _视频矩形(ws)
+        if not rect or rect["w"] < 10 or rect["h"] < 10:
+            return False
+        x = rect["x"] + max(0.0, min(1.0, float(fx))) * rect["w"]
+        y = rect["y"] + max(0.0, min(1.0, float(fy))) * rect["h"]
+        base = {"x": x, "y": y, "button": "left", "clickCount": 1,
+                "pointerType": "mouse"}
+        mid = 92
+        for kind, extra in (("mouseMoved", {"buttons": 0}),
+                            ("mousePressed", {"buttons": 1}),
+                            ("mouseReleased", {"buttons": 0})):
+            _call(ws, mid, "Input.dispatchMouseEvent", dict(base, type=kind, **extra))
+            mid += 1
+        return True
+    except Exception:
+        return False
+    finally:
+        try:
+            ws.close()
+        except Exception:
+            pass
+
+
 def 单帧(质量=60, 最宽=960):
     ws = 连()
     if not ws:
