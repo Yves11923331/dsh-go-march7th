@@ -1,92 +1,37 @@
 #!/usr/bin/env python3
-"""任务表：序号、任务名、m7a 的 task id、说明、耗时、能不能跑——**只有这一份**。
+"""任务表（兼容入口）：真正的数据在 `m7a/tasks.py`。
 
-以前 选任务.md / 控制台.py / 跑任务.py 各写一遍，顺序还不一样，
-用户回个数字就可能跑错任务。现在所有入口都从这里取。
-
-「锁」只写环境限制（这个平台/容器确实做不到，所有用户一样）。
-账号有没有解锁属于个人状态，不写进源码——没解锁就让任务自然失败，别替别人下判断。
+命令行仍然可用：`python3 运行时/任务表.py` 打印序号表。
+旧脚本如果还在 `import 任务表`，也能拿到原来的字典结构；新代码请直接用 `m7a.tasks`。
 """
-import difflib
+import sys
+from pathlib import Path
 
-# 序号一旦定了就不要再改（用户记住的是数字）
-任务 = [
-    {"号": 1,  "名": "日常", "id": "routine", "说明": "兑换码+活动+清体力+领奖+实训", "耗时": "3~15 分钟", "锁": ""},
-    {"号": 2,  "名": "每日实训", "id": "daily", "说明": "只刷活跃度", "耗时": "3~6 分钟", "锁": ""},
-    {"号": 3,  "名": "清体力", "id": "power", "说明": "按体力计划刷副本", "耗时": "5~15 分钟", "锁": ""},
-    {"号": 4,  "名": "完整运行", "id": "main", "说明": "全部做完", "耗时": "30~90 分钟", "锁": ""},
-    {"号": 5,  "名": "模拟宇宙", "id": "universe", "说明": "周常积分", "耗时": "10~20 分钟",
-     "锁": "小助手只支持 Windows（源码硬判断）"},
-    {"号": 6,  "名": "差分宇宙", "id": "divergent", "说明": "周常", "耗时": "—", "锁": ""},
-    {"号": 7,  "名": "模拟宇宙-不可知域", "id": "unknowable", "说明": "周常", "耗时": "—", "锁": ""},
-    {"号": 8,  "名": "锄大地", "id": "fight", "说明": "满图打怪", "耗时": "20~40 分钟",
-     "锁": "小助手只支持 Windows（源码硬判断）"},
-    {"号": 9,  "名": "混沌回忆", "id": "forgottenhall", "说明": "深渊", "耗时": "10~20 分钟", "锁": ""},
-    {"号": 10, "名": "虚构叙事", "id": "purefiction", "说明": "深渊", "耗时": "10~20 分钟", "锁": ""},
-    {"号": 11, "名": "末日幻影", "id": "apocalyptic", "说明": "深渊", "耗时": "10~20 分钟", "锁": ""},
-    {"号": 12, "名": "货币战争", "id": "currencywars", "说明": "活动", "耗时": "10~20 分钟", "锁": ""},
-    {"号": 13, "名": "欢闹厨房", "id": "kitchen", "说明": "活动", "耗时": "10~20 分钟", "锁": ""},
-    {"号": 14, "名": "启动游戏", "id": "game", "说明": "只进游戏，人工接手", "耗时": "1~2 分钟", "锁": ""},
-    {"号": 15, "名": "兑换码", "id": "redemption", "说明": "自动兑换", "耗时": "1 分钟", "锁": ""},
-    {"号": 16, "名": "角色面板导出", "id": "character_export", "说明": "导 json", "耗时": "2 分钟", "锁": ""},
-    {"号": 17, "名": "界面自检", "id": "screen_test", "说明": "识别出问题先跑它", "耗时": "3 分钟", "锁": ""},
-    {"号": 18, "名": "消息推送测试", "id": "notify", "说明": "测推送通道", "耗时": "10 秒", "锁": ""},
-]
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from m7a import tasks as _tasks  # noqa: E402
 
-# 云游戏里做不到的（客户端更新不了），按名字也别放行
-额外锁 = {
-    "更新游戏": "云游戏里更新不了客户端",
-    "预下载游戏": "云游戏里没有预下载",
-    "更新三月七小助手": "在容器里手动 git pull 更靠谱",
-}
-
-# 序号表以外、按名字也能跑的任务（不占序号）
-额外 = {
-    "完整运行": "main", "货币战争循环": "currencywarsloop", "货币战争中途接管": "currencywarstemp",
-    "差分宇宙循环": "divergentloop", "差分宇宙中途接管": "divergenttemp",
-    "不可知域中途接管": "unknowabletemp", "模拟宇宙原生界面": "universe_gui",
-    "锄大地原生界面": "fight_gui", "模拟宇宙更新": "universe_update",
-    "锄大地更新": "fight_update", "触屏模式更新": "mobileui_update",
-    "更新游戏": "game_update", "预下载游戏": "game_pre_download",
-    "更新三月七小助手": "app_update",
-}
-
+# 旧形状：中文键，列表 + 三个索引。只读，别在这里改任务。
+任务 = [{"号": t.no, "名": t.name, "id": t.task_id, "说明": t.desc,
+       "耗时": t.duration, "锁": t.lock} for t in _tasks.TASKS]
+额外 = dict(_tasks.EXTRA)
+额外锁 = dict(_tasks.EXTRA_LOCKS)
 按名 = {t["名"]: t for t in 任务}
 按号 = {t["号"]: t for t in 任务}
 按id = {t["id"]: t for t in 任务}
 
 
 def 定位(参数):
-    """把「数字 / 中文名 / task id」统一解析成 (名, id, 锁原因)。解析不了返回 None。"""
-    参数 = str(参数).strip()
-    if not 参数:
-        return None
-    if 参数.isdigit():
-        t = 按号.get(int(参数))
-        return (t["名"], t["id"], t["锁"]) if t else None
-    if 参数 in 按名:
-        t = 按名[参数]
-        return t["名"], t["id"], t["锁"]
-    if 参数 in 按id:
-        t = 按id[参数]
-        return t["名"], t["id"], t["锁"]
-    if 参数 in 额外:
-        return 参数, 额外[参数], 额外锁.get(参数, "")
-    return None
+    t = _tasks.resolve(参数)
+    return (t.name, t.task_id, t.lock) if t else None
 
 
 def 相近(参数):
-    """拼错时给建议。"""
-    候选 = list(按名) + list(额外)
-    return difflib.get_close_matches(str(参数), 候选, n=3, cutoff=0.4)
+    return _tasks.near(参数)
 
 
 def 列表文本():
-    out = []
-    for t in 任务:
-        mark = f"  ✗ {t['锁']}" if t["锁"] else ""
-        out.append(f"{t['号']:>2}  {t['名']:<10} {t['说明']}（{t['耗时']}）{mark}")
-    return "\n".join(out)
+    return _tasks.listing()
 
 
 if __name__ == "__main__":

@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
 """操作：给 AI 用的「手脚」——每个会改变状态的动作都要用户明确同意。
 
-为什么单独一个脚本：
-  出问题时 AI 能读状态、能查日志，但动手得有人负责。这里把「允许做的动作」
-  收成一份白名单，每个动作只做一件事；改动状态前必须带 --同意 "<用户原话>"，
-  脚本会把原话写进 运行时/日志/操作.log，事后能查是谁同意的。
-
-允许的动作（固定，不能传任意命令）：
+允许的动作（固定白名单，不能传任意命令）：
   python3 运行时/操作.py 状态
   python3 运行时/操作.py 停任务    --同意 "我同意停掉这次"
   python3 运行时/操作.py 关浏览器  --同意 "好，关掉吧"
@@ -15,7 +10,7 @@
   python3 运行时/操作.py 清理      --同意 "同意清理"
 
 规则：
-  - 没有 --同意 一律拒绝，并告诉 AI 该先问用户什么
+  - 没有 --同意 一律拒绝，并告诉 AI 该先问用户什么；原话写进 日志/操作.log
   - 「停任务 / 关浏览器」只发 SIGTERM，不 kill -9（会丢 cookie）
   - 跑任务、恢复登录态、清理都要求当前没有任务在跑
   - 这个脚本不点「同意」、不识别验证码、不碰账号
@@ -29,46 +24,36 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parent
-LOG = HERE / "日志" / "操作.log"
-LOCK = HERE / ".运行锁"
-TAG = "--march-7th-assistant-sr-cloud-game"
+sys.path.insert(0, str(HERE))
+
+from m7a import config, locks, paths, procs, tasks  # noqa: E402
 
 
-def 读配置():
-    import 面板
-    conf, 缺 = 面板.读配置()
-    return conf, 缺
+def _p() -> paths.Paths:
+    return paths.default()
 
 
-def 在跑():
-    pid = 锁pid()
-    return pid
+def 在跑() -> bool:
+    """以 flock 为准：锁文件里的 pid 可能被系统复用，不能当真相。"""
+    return locks.probe(_p().lock).running
 
 
-def 锁pid():
+def 跑任务pid() -> int | None:
+    return locks.probe(_p().lock).pid
+
+
+def 记同意(动作: str, 原话: str) -> None:
+    log = _p().logs / "操作.log"
     try:
-        pid = int(LOCK.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        return None
-    try:
-        cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-    except OSError:
-        return None
-    return pid if "跑任务.py" in cmd else None
-
-
-def 记同意(动作, 原话):
-    try:
-        LOG.parent.mkdir(parents=True, exist_ok=True)
-        with LOG.open("a", encoding="utf-8") as fh:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8") as fh:
             fh.write(f"{time.strftime('%F %T')} | {动作} | 用户明示同意：{原话.strip()}\n")
     except OSError:
         pass
     print(f"用户明示同意：{原话.strip()}")
 
 
-def 要同意(动作, 原话, 问什么):
+def 要同意(动作: str, 原话: str, 问什么: str) -> bool:
     """没有用户原话就不让动手；返回 True 才能继续。"""
     if not 原话 or len(原话.strip()) < 4:
         print(f"没有用户原话，不能{动作}。")
@@ -78,7 +63,7 @@ def 要同意(动作, 原话, 问什么):
     return True
 
 
-def 动作_状态(_):
+def 动作_状态(_args) -> int:
     import 面板
     s = 面板.快照()
     run = s.get("run") or {}
@@ -90,7 +75,8 @@ def 动作_状态(_):
     else:
         尾巴 = ""
         if last.get("name"):
-            尾巴 = f"；上次：{last['name']} 退出码 {last.get('code')}（{time.strftime('%m-%d %H:%M', time.localtime(last.get('at') or 0))}）"
+            尾巴 = (f"；上次：{last['name']} 退出码 {last.get('code')}"
+                    f"（{time.strftime('%m-%d %H:%M', time.localtime(last.get('at') or 0))}）")
         print(f"空闲{尾巴}")
     登录 = "有" if login.get("profile") is True else ("没有" if login.get("profile") is False else "读不出来")
     print(f"关注点：{s.get('attention') or '无'}；登录态：{登录}"
@@ -98,13 +84,13 @@ def 动作_状态(_):
     return 0
 
 
-def 动作_停任务(args):
+def 动作_停任务(args) -> int:
     if not 要同意("停任务", args.同意, "要不要停掉现在这次任务？会正常关浏览器、cookie 落盘。"):
         return 1
-    pid = 在跑()
+    pid = 跑任务pid()
     if not pid:
-        print("没有任务在跑，不用停。")
-        return 0
+        print("没有任务在跑，不用停。" if not 在跑() else "有任务在跑，但读不出 pid；先看状态。")
+        return 0 if not 在跑() else 1
     try:
         os.kill(pid, signal.SIGTERM)
     except OSError as e:
@@ -113,28 +99,20 @@ def 动作_停任务(args):
     print(f"已发送 SIGTERM 给 pid {pid}，等它自己退（别 kill -9）。")
     for _ in range(8):
         time.sleep(5)
-        if 在跑() is None:
+        if not 在跑():
             print("已停止。")
             return 0
     print("信号已发，但进程还在收尾；过一会儿用「状态」看，别强杀。")
     return 0
 
 
-def 动作_关浏览器(args):
+def 动作_关浏览器(args) -> int:
     if not 要同意("关浏览器", args.同意, "要不要关掉云游戏浏览器？会正常退出，cookie 落盘。"):
         return 1
     n = 0
-    for d in Path("/proc").iterdir():
-        if not d.name.isdigit():
-            continue
+    for pid in procs.tagged_browser_pids():
         try:
-            cmd = (d / "cmdline").read_bytes().replace(b"\0", b" ")
-        except OSError:
-            continue
-        if TAG.encode() not in cmd or b"chrome" not in cmd:
-            continue
-        try:
-            os.kill(int(d.name), signal.SIGTERM)
+            os.kill(pid, signal.SIGTERM)
             n += 1
         except OSError:
             pass
@@ -142,64 +120,68 @@ def 动作_关浏览器(args):
     return 0
 
 
-def 动作_恢复登录态(args):
-    conf, 缺 = 读配置()
-    if "浏览器profile" in 缺 or "登录态备份" in 缺:
-        print(f"配置缺：{'、'.join(缺)}")
+def 动作_恢复登录态(args) -> int:
+    P = _p()
+    try:
+        cfg = config.load(paths=P)
+    except config.ConfigError as e:
+        print(str(e))
         return 1
     if 在跑():
         print("有任务在跑，先停任务再恢复，避免覆盖正在用的 Cookie。")
         return 1
     if not 要同意("恢复登录态", args.同意, "要不要用备份恢复登录态？会覆盖 profile 里的 Cookies。"):
         return 1
-    r = subprocess.run([sys.executable, str(HERE / "登录态.py"),
-                        "--profile", conf["浏览器profile"], "--backup", conf["登录态备份"], "restore"],
-                       cwd=REPO)
+    r = subprocess.run([sys.executable, str(P.runtime / "登录态.py"),
+                        "--profile", str(cfg.profile), "--backup", str(cfg.backup), "restore"],
+                       cwd=P.repo)
     return r.returncode
 
 
-def 动作_跑(args):
+def 动作_跑(args) -> int:
+    P = _p()
     if 在跑():
         print("已经有任务在跑，先停掉或等它结束。")
         return 1
-    if not 要同意("跑任务", args.同意, f"要不要跑「{args.任务}」？云游戏按时长计费。"):
+    task = tasks.resolve(args.任务)
+    if task is None:
+        建议 = tasks.near(args.任务)
+        hint = f"你是不是想跑：{'、'.join(建议)}" if 建议 else ""
+        print(f"任务表里没有「{args.任务}」。{hint}")
         return 1
-    import 任务表
-    结果 = 任务表.定位(args.任务)
-    if not 结果:
-        print(f"任务表里没有「{args.任务}」。")
+    if task.lock:
+        print(f"「{task.name}」跑不了：{task.lock}")
         return 1
-    名, tid, 锁原因 = 结果
-    if 锁原因:
-        print(f"「{名}」跑不了：{锁原因}")
+    if not 要同意("跑任务", args.同意, f"要不要跑「{task.name}」？云游戏按时长计费。"):
         return 1
-    log = HERE / "日志" / f"{time.strftime('%m%d-%H%M')}-{tid}.log"
+    log = P.logs / f"{time.strftime('%m%d-%H%M')}-{task.task_id}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("ab") as fh:
-        p = subprocess.Popen([sys.executable, str(HERE / "跑任务.py"), str(args.任务), "--来源", "ai"],
-                             cwd=REPO, stdout=fh, stderr=subprocess.STDOUT,
-                             start_new_session=True)
-    print(f"已开始「{名}」（pid {p.pid}）。日志：{log}")
+        p = subprocess.Popen(
+            [sys.executable, str(P.runtime / "跑任务.py"), str(args.任务), "--来源", "ai"],
+            cwd=P.repo, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+    print(f"已开始「{task.name}」（pid {p.pid}）。日志：{log}")
     return 0
 
 
-def 动作_清理(args):
+def 动作_清理(args) -> int:
+    P = _p()
     if 在跑():
         print("有任务在跑，先停掉再清理。")
         return 1
     if not 要同意("清理", args.同意, "要不要清理截图和日志？不删登录态。"):
         return 1
-    return subprocess.run([sys.executable, str(HERE / "清理.py")], cwd=REPO).returncode
+    return subprocess.run([sys.executable, str(P.runtime / "清理.py")], cwd=P.repo).returncode
 
 
-def main():
+def main() -> int:
     ap = argparse.ArgumentParser(description="AI 的受控操作入口（要用户同意）")
     sub = ap.add_subparsers(dest="动作", required=True)
     sub.add_parser("状态", help="只读：在跑什么、上次结果、登录态")
     sub.add_parser("列表", help="看支持哪些动作")
-    for 名, 说 in (("停任务", "停掉当前任务（SIGTERM）"),
-                   ("关浏览器", "正常关掉云游戏浏览器")):
-        p = sub.add_parser(名, help=说)
+    for 名, 说明 in (("停任务", "停掉当前任务（SIGTERM）"),
+                     ("关浏览器", "正常关掉云游戏浏览器")):
+        p = sub.add_parser(名, help=说明)
         p.add_argument("--同意", default="", help="用户原话")
     p = sub.add_parser("恢复登录态", help="用备份恢复 cookie")
     p.add_argument("--同意", default="", help="用户原话")
