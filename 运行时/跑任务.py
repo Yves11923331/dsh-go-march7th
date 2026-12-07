@@ -64,6 +64,11 @@ DEBUG_PORT = 9222
 标题页重试秒 = 20      # 同一屏最快多久点一次
 弹窗检查秒 = 10        # 多久看一眼云游戏自己的 DOM 弹窗（「网络已恢复 / 我知道了」）
 标题页最多点 = 3
+# 局内「全屏失明」：恢复的中断对局会让 m7a 一直刷「未识别出任何界面」，
+# 它在局里没有「返回主界面」那条路，只有 ESC 退得回大世界（2026-12-07 实测）。
+失明触发次数 = 3       # 连续几次未识别就按 ESC
+Esc最多次 = 2          # 一次运行最多按几次，避免反复弹菜单
+Esc间隔秒 = 15         # 两次 ESC 的最小间隔，给画面反应时间
 配队最多试 = 2
 
 子进程 = {}          # 正在跑的 m7a，收到信号时整组收
@@ -386,6 +391,9 @@ class 画面兜底(threading.Thread):
         self.配队起点 = None
         self.配队次数 = 0
         self.上次弹窗检查 = 0.0
+        self.失明次数 = 0
+        self.上次Esc = 0.0
+        self.Esc次数 = 0
 
     # -- 读日志 --
     def _读新行(self):
@@ -403,6 +411,12 @@ class 画面兜底(threading.Thread):
             self._看行(行)
 
     def _看行(self, 行):
+        if "未识别" in 行:
+            self.失明次数 += 1
+            if self.失明次数 >= 失明触发次数:
+                self._按Esc()
+            return
+        self.失明次数 = 0
         if "当前界面" in 行 and "点击进入" in 行:
             self._点标题页()
         elif "开始对局" in 行:
@@ -442,6 +456,22 @@ class 画面兜底(threading.Thread):
             self.说("== 兜底：标题页「点击进入」，按画面比例点了一下 ==")
         else:
             self.说("== 兜底：想点标题页，但连不上浏览器（CDP） ==")
+
+    def _按Esc(self):
+        """连续失明时按 ESC：恢复的中断对局只能这样退回大世界。"""
+        if self.Esc次数 >= Esc最多次:
+            return
+        if time.time() - self.上次Esc < Esc间隔秒:
+            return
+        self.上次Esc = time.time()
+        self.Esc次数 += 1
+        self.失明次数 = 0
+        try:
+            import 画面
+            ok, 原因 = 画面.按键("Escape")
+        except Exception as e:                  # noqa: BLE001 —— 兜底失败不能拖垮主流程
+            ok, 原因 = False, str(e)
+        self.说(f"== 兜底：连续未识别，按 ESC 第 {self.Esc次数} 次：{'成功' if ok else '失败 ' + 原因} ==")
 
     def _点配队(self):
         if self.tid not in 兜底任务 or self.配队次数 >= 配队最多试:

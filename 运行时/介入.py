@@ -230,8 +230,26 @@ def 命令记(args):
             json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     except OSError:
         pass
+    清陪跑状态(args.id)
     print("已写回记录。")
     return 0
+
+
+def 清陪跑状态(id):
+    """结论写回后，面板不该还停在黄色「需介入」。只动同一个 id 的状态文件。"""
+    状态文件 = REPO / "运行时" / ".陪跑.json"
+    try:
+        d = json.loads(状态文件.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if str(d.get("id")) != str(id):
+        return
+    d["状态"] = "已处理"
+    d["更新"] = time.time()
+    try:
+        状态文件.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def 命令模板(_):
