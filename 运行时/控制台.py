@@ -416,6 +416,27 @@ li.disabled .tname,li.disabled .tmeta{color:var(--muted);opacity:.6}
   background:color-mix(in srgb,var(--accent) 8%,var(--panel));
   border:1px solid color-mix(in srgb,var(--accent) 16%,var(--line))}
 #lmsg:empty{display:none}
+#lmsg.ok{background:color-mix(in srgb,var(--ok) 10%,var(--panel));
+  border-color:color-mix(in srgb,var(--ok) 26%,var(--line));color:var(--ok)}
+#lmsg.warn{background:color-mix(in srgb,var(--warn) 10%,var(--panel));
+  border-color:color-mix(in srgb,var(--warn) 26%,var(--line));color:var(--warn)}
+#lmsg.err{background:color-mix(in srgb,var(--err) 10%,var(--panel));
+  border-color:color-mix(in srgb,var(--err) 26%,var(--line));color:var(--err)}
+
+/* —— 登录页：页签与操作 —— */
+.ltabs{display:flex;gap:4px;padding:3px;border-radius:12px;border:1px solid var(--line);
+  background:color-mix(in srgb,var(--fg) 5%,var(--panel))}
+.ltab{flex:1;border:0;background:none;color:var(--muted);font:13px/1 inherit;
+  padding:10px 0;border-radius:9px;cursor:pointer;transition:background .15s,color .15s}
+.ltab.on{background:var(--panel);color:var(--fg);font-weight:600;
+  box-shadow:0 1px 2px rgba(0,0,0,.14)}
+.lreload{flex:none;width:34px;height:34px;border-radius:10px;border:1px solid var(--line);
+  background:color-mix(in srgb,var(--fg) 4%,var(--panel));color:var(--muted);
+  font:15px/1 inherit;cursor:pointer}
+.lreload:active{background:var(--line)}
+.lsep{height:1px;background:var(--line);margin:2px 0}
+.lcenter{justify-content:center}
+#taptip{text-align:center;margin-top:6px}
 @media (min-width:640px){
   #v-login .lhero,#v-login .lscroll,#v-login #lmsg{width:100%;max-width:560px;
     margin-left:auto;margin-right:auto}
@@ -478,33 +499,42 @@ PAGE = """<!doctype html><html lang="zh" data-theme="dark"><meta charset="utf-8"
       </span>
       <span class="lhead"><b>登录米哈游云游戏</b>
         <span id="lstate">正在读登录框…</span></span>
+      <button class="lreload" onclick="pollLogin()" title="重新检测登录框" aria-label="重新检测">⟳</button>
+    </div>
+    <div class="ltabs" role="tablist">
+      <button class="ltab on" data-tab="qr" onclick="switchTab('qr')">扫码登录</button>
+      <button class="ltab" data-tab="phone" onclick="switchTab('phone')">手机号 / 点图</button>
     </div>
     <div class="lscroll">
-      <div class="lcard">
+      <div class="lcard" id="tab-qr">
         <div class="lcardhead"><span class="lnum">1</span><span class="lcardtitle">扫码登录</span>
           <span class="ltag">推荐 · 另一台设备</span></div>
-        <div class="lsub">用另一台设备的米游社 App 扫。二维码只在本机显示，别贴进对话；每 15 秒自动换新码。</div>
+        <div class="lsub">用另一台设备的米游社 App 扫；二维码只在本机显示，别贴进对话。</div>
         <div class="lrow" id="lqrbar"><button class="qrbtn primary" onclick="loadQr()">显示登录二维码</button></div>
         <div id="qrwrap" hidden>
           <div class="lqrbox"><img id="qrimg" alt="登录二维码"></div>
           <div id="qrtxt">登录成功后自动收起</div>
+          <div class="lrow lcenter">
+            <button class="qrbtn" onclick="refreshQr(true)">换一张</button>
+            <button class="qrbtn" onclick="hideQr('已收起二维码。')">收起</button>
+          </div>
         </div>
       </div>
-      <div class="lcard">
+      <div class="lcard" id="tab-phone" hidden>
         <div class="lcardhead"><span class="lnum">2</span><span class="lcardtitle">手机号 + 短信验证码</span>
           <span class="ltag">只有一台设备</span></div>
-        <div class="lsub">填号码 → 获取验证码 → 人机验证点图。内容不回显、不进对话。</div>
+        <div class="lsub">填号码 → 获取验证码 → 点「登录」。内容不回显、不进对话。</div>
         <div id="lfields"></div>
         <div id="lbtnrow"></div>
-      </div>
-      <div class="lcard">
+        <div class="lsep"></div>
         <div class="lcardhead"><span class="lnum">3</span><span class="lcardtitle">人机验证点图</span></div>
-        <div class="lsub">人看人点，不做识别。点完刷新看结果。</div>
+        <div class="lsub">人看人点，不做识别；点完会自动刷新一次看结果。</div>
         <div class="lrow" id="ltapbar">
-          <button class="qrbtn" onclick="toggleTap()">人机验证点图</button>
-          <button class="qrbtn" onclick="toggleTap(true)">刷新点图</button>
+          <button class="qrbtn" onclick="toggleTap()">打开点图</button>
+          <button class="qrbtn" onclick="toggleTap(true)">刷新</button>
         </div>
-        <div id="tapwrap" hidden><img id="tapimg" alt="登录页"></div>
+        <div id="tapwrap" hidden><img id="tapimg" alt="登录页">
+          <div class="lsub" id="taptip">点图里的位置 = 点页面那个位置</div></div>
       </div>
     </div>
     <div id="lmsg"></div>
@@ -595,29 +625,47 @@ async function stopIt(){
   await fetch('/stop',{method:'POST'}); poll();
 }
 
-// —— 登录二维码：只在「登录」页出，登录成功后自动收起 ——
-let qrTimer=null, qrUntil=0;
-function setLoginMsg(t){ const el=document.getElementById('lmsg'); if(el) el.textContent=t||''; }
+// —— 登录页签 ——
+let 登录页签='qr';
+function switchTab(t){
+  登录页签=t;
+  document.querySelectorAll('.ltab').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
+  const qr=document.getElementById('tab-qr'), ph=document.getElementById('tab-phone');
+  if(qr) qr.hidden = t!=='qr';
+  if(ph) ph.hidden = t!=='phone';
+}
+
+// —— 登录消息与二维码 ——
+let qrTimer=null, qrUntil=0, qrNext=0;
+function setLoginMsg(t, kind){
+  const el=document.getElementById('lmsg'); if(!el) return;
+  el.textContent=t||'';
+  el.className = kind || '';
+}
 let qrBusy=false;
-function hideQr(msg){
+function hideQr(msg, kind){
   const box=document.getElementById('qrwrap');
   if(box) box.hidden=true;
+  const bar=document.getElementById('lqrbar'); if(bar) bar.hidden=false;
   if(qrTimer){ clearInterval(qrTimer); qrTimer=null; }
-  qrBusy=false;
-  qrUntil=0;
-  if(msg) setLoginMsg(msg);
+  qrBusy=false; qrUntil=0; qrNext=0;
+  if(msg) setLoginMsg(msg, kind);
 }
-function refreshQr(){
+function refreshQr(manual){
   const img=document.getElementById('qrimg');
   if(!img||qrBusy) return;
   qrBusy=true;
-  img.onload=()=>{ qrBusy=false; };
-  img.onerror=()=>{ qrBusy=false; setLoginMsg('二维码暂时取不到：登录页可能变了，稍后再点一次。'); };
+  img.onload=()=>{ qrBusy=false; qrNext=Date.now()+15000; };
+  img.onerror=()=>{ qrBusy=false;
+    setLoginMsg('二维码暂时取不到：登录页可能变了，稍后再点一次。','warn'); };
   img.src='/qr?_'+Date.now();
+  if(manual) setLoginMsg('已换一张，请重新扫。');
 }
 function loadQr(){
   const box=document.getElementById('qrwrap'), img=document.getElementById('qrimg');
   if(!box||!img) return;
+  switchTab('qr');
+  const bar=document.getElementById('lqrbar'); if(bar) bar.hidden=true;
   box.hidden=false;
   refreshQr();
   clearInterval(qrTimer);
@@ -625,9 +673,15 @@ function loadQr(){
   qrUntil=Date.now()+10*60*1000;   // 兜底：人走开了也不会一直亮着
   setLoginMsg('没扫会自动换新码；登录成功后自动收起。');
 }
+setInterval(()=>{
+  const el=document.getElementById('qrtxt'), box=document.getElementById('qrwrap');
+  if(!el||!box||box.hidden) return;
+  const left=Math.max(0, Math.ceil((qrNext-Date.now())/1000));
+  el.textContent = left ? `每 15 秒自动换新码 · ${left}s` : '正在换新码…';
+},1000);
 
 // —— 登录输入：手机号/验证码/点图（凭证不经过对话） ——
-let tapOn=false;
+let tapOn=false, 曾见登录框=false, 上次步骤='';
 async function postJSON(url, body){
   const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body)});
@@ -642,18 +696,26 @@ async function pollLogin(){
   const st=document.getElementById('lstate');
   st.dataset.state = s.open ? 'ready' : 'idle';
   if(!s.open){
-    if(!document.getElementById('qrwrap').hidden) hideQr('登录框已消失，应该已经登录了。');
+    const 刚才有 = 曾见登录框;
+    曾见登录框=false; 上次步骤='';
+    hideQr();
     st.textContent = s.error || s.hint || '没检测到登录框。';
     document.getElementById('lfields').innerHTML='';
     document.getElementById('lbtnrow').innerHTML='';
     if(tapOn) toggleTap(false);
+    if(刚才有 && !s.error)
+      setLoginMsg('已登录成功。回面板「维护 → 关云游戏浏览器」正常退出（让 cookie 落盘），再跑任务。','ok');
     return;
   }
+  曾见登录框=true;
   st.textContent = s.hint || '';
   const qrShown = !document.getElementById('qrwrap').hidden;
   if(s.qr==='scanned'){ hideQr('已扫码，请在手机上点「确认登录」。'); return; }
-  if(qrShown && s.qr==='expired'){ setLoginMsg('二维码过期了，正在换新码…'); refreshQr(); }
-  if(qrUntil && Date.now()>qrUntil) hideQr('二维码已收起，需要再点一次。');
+  if(qrShown && s.qr==='expired'){ refreshQr(); }
+  if(qrUntil && Date.now()>qrUntil) hideQr('二维码已收起，需要再点一次。','warn');
+  // 只有出现人机验证时才自动切到「手机号 / 点图」并打开点图，别打断正在扫码的人
+  if(s.step==='captcha' && 上次步骤!=='captcha'){ switchTab('phone'); toggleTap(true); }
+  上次步骤=s.step||'';
   renderLogin(s);
 }
 function renderLogin(s){
@@ -670,7 +732,10 @@ function renderLogin(s){
       ip.inputMode=/^(tel|number)$/.test(x.t)?'tel':'text';
       ip.placeholder=x.p||'输入内容';
       const bt=document.createElement('button'); bt.className='chip'; bt.textContent='填入';
-      bt.onclick=()=>fillField(i, ip);
+      bt.onclick=()=>fillField(i, ip, bt);
+      ip.addEventListener('keydown', ev=>{
+        if(ev.key==='Enter'){ ev.preventDefault(); fillField(i, ip, bt); }
+      });
       row.append(lb,ip,bt); wrap.appendChild(row);
     });
   }else{
@@ -685,24 +750,28 @@ function renderLogin(s){
     row.dataset.key=bkey; row.innerHTML='';
     (s.buttons||[]).forEach((t,i)=>{
       const b=document.createElement('button'); b.className='chip'; b.textContent=t;
-      b.onclick=()=>clickBtn(i,t); row.appendChild(b);
+      b.onclick=()=>clickBtn(i,t,b); row.appendChild(b);
     });
   }
 }
-async function fillField(i, ip){
+async function fillField(i, ip, bt){
   const v=(ip.value||'').trim();
-  if(!v){ setLoginMsg('先填内容。'); return; }
+  if(!v){ setLoginMsg('先填内容。','warn'); return; }
+  if(bt) bt.disabled=true;
   try{
     await postJSON('/login/fill',{i,v});
     ip.value=''; ip.blur();
     setLoginMsg('已填入（不回显内容）。');
     pollLogin();
-  }catch(e){ setLoginMsg('没填进去：'+e.message); }
+  }catch(e){ setLoginMsg('没填进去：'+e.message,'err'); }
+  finally{ if(bt) bt.disabled=false; }
 }
-async function clickBtn(i, t){
+async function clickBtn(i, t, b){
   if(/同意|接受|已知晓/.test(t) && !confirm('「'+t+'」是协议类按钮，确认是你本人同意？')) return;
+  if(b) b.disabled=true;
   try{ await postJSON('/login/click',{i}); setLoginMsg('已点「'+t+'」。'); pollLogin(); }
-  catch(e){ setLoginMsg('没点成：'+e.message); }
+  catch(e){ setLoginMsg('没点成：'+e.message,'err'); }
+  finally{ if(b) b.disabled=false; }
 }
 function toggleTap(force){
   tapOn = force===undefined ? !tapOn : !!force;
@@ -716,9 +785,11 @@ document.getElementById('tapimg').addEventListener('click', async ev=>{
   const y=Math.round((ev.clientY-r.top)/r.height*im.naturalHeight);
   try{
     await postJSON('/login/tap',{x,y});
-    setLoginMsg('点了 ('+x+','+y+')；再点「刷新点图」看结果。');
-  }catch(e){ setLoginMsg('没点成：'+e.message); }
+    setLoginMsg('点了 ('+x+','+y+')，正在刷新截图…');
+    setTimeout(()=>{ im.src='/login/shot?_'+Date.now(); },1200);
+  }catch(e){ setLoginMsg('没点成：'+e.message,'err'); }
 });
+
 
 // —— 画面（MJPEG 推流） ——
 let screenOn=false;
