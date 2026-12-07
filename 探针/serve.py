@@ -16,11 +16,16 @@
 """
 import http.server
 import os
-import pathlib
 import sys
+from pathlib import Path
 
-SHOT = os.environ.get("SHOT") or str(
-    pathlib.Path(__file__).resolve().parent / "截图" / "当前.png")
+HERE = Path(__file__).resolve().parent
+if str(HERE.parent / "运行时") not in sys.path:
+    sys.path.insert(0, str(HERE.parent / "运行时"))
+
+from m7a import paths  # noqa: E402
+
+SHOT = os.environ.get("SHOT") or str(paths.default().probe_shots / "当前.png")
 PORT = int(os.environ.get("PORT", "8098"))  # 和 控制台.py 的 8099 错开
 
 HTML = """<!DOCTYPE html>
@@ -126,6 +131,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return
     if not os.path.exists(SHOT):
         print(f"提示：{SHOT} 还不存在，刷新后会出现", file=sys.stderr)
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)

@@ -11,10 +11,19 @@
 
 每个条目给一串**候选路径**，存在哪个用哪个，缺了会警告——以前写死单一路径，
 Chrome 换版本后静默少备份两项，备份看着「成功」其实不完整。
+
+默认 profile / 备份目录从 `m7a.paths` + `m7a.config` 取，脚本自己不再解析 YAML。
 """
 import shutil
 import sqlite3
+import sys
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from m7a import config, paths  # noqa: E402
 
 LOGIN_COOKIE_NAMES = ("ltuid_v2", "ltoken", "ltoken_v2", "account_mid_v2", "cookie_token")
 
@@ -29,9 +38,19 @@ KEY_ITEMS = [
 
 def _cookie_files(profile: Path):
     for rel in ("Default/Network/Cookies", "Default/Cookies"):
-        p = profile / rel
+        p = Path(profile) / rel
         if p.exists():
             yield p
+
+
+def _cookie_uri(db: Path) -> str:
+    """cookie 库的 sqlite URI。
+
+    用 `as_uri()` 而不是裸拼 `file:{路径}`：安卓上的 profile 常在
+    `/root/手机存储/...` 这类带中文/空格的路径里，裸拼会把 URI 弄坏。
+    `immutable=1` 保证只读、不加锁。
+    """
+    return Path(db).resolve().as_uri() + "?immutable=1"
 
 
 def login_state(profile):
@@ -44,7 +63,7 @@ def login_state(profile):
     errored = False
     for db in dbs:
         try:
-            con = sqlite3.connect(f"file:{db}?immutable=1", uri=True)
+            con = sqlite3.connect(_cookie_uri(db), uri=True)
             try:
                 n = con.execute(
                     f"select count(*) from cookies where name in ({names})", LOGIN_COOKIE_NAMES
@@ -120,24 +139,19 @@ def describe(profile, backup) -> dict:
     }
 
 
-def _本机路径():
-    """从 运行时/本机路径.yaml 取默认的 profile / 备份目录。"""
-    conf = {}
-    p = Path(__file__).resolve().parent / "本机路径.yaml"
-    if p.exists():
-        for line in p.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and ":" in line:
-                k, v = line.split(":", 1)
-                conf[k.strip()] = v.split("#")[0].strip()
-    return conf.get("浏览器profile", ""), conf.get("登录态备份", "")
+def 默认位置(p: paths.Paths | None = None) -> tuple[str, str]:
+    """从 运行时/本机路径.yaml 取默认的 profile / 备份目录；读不到就空串。"""
+    cfg, _缺项, _警告 = config.load_optional(paths=p or paths.default())
+    if cfg is None:
+        return "", ""
+    return str(cfg.profile), str(cfg.backup)
 
 
-if __name__ == "__main__":
+def main() -> int:
     import argparse
     import json
 
-    默认profile, 默认备份 = _本机路径()
+    默认profile, 默认备份 = 默认位置()
     ap = argparse.ArgumentParser()
     ap.add_argument("--profile", default=默认profile,
                     help="浏览器 profile 目录（默认取 本机路径.yaml）")
@@ -148,9 +162,19 @@ if __name__ == "__main__":
     if not a.profile or not a.backup:
         ap.error("缺 --profile / --backup：先 cp 运行时/本机路径.example.yaml 运行时/本机路径.yaml 并改好")
 
+    if not Path(a.profile).is_dir():
+        print(f"警告：profile 目录不存在：{a.profile}（先确认 本机路径.yaml）", flush=True)
+    if a.action in ("status", "restore") and not Path(a.backup).exists():
+        print(f"警告：备份目录不存在：{a.backup}（还没快照过，或路径不对）", flush=True)
+
     if a.action == "status":
         print(json.dumps(describe(a.profile, a.backup), ensure_ascii=False, indent=1))
     elif a.action == "snapshot":
         print(f"已备份 {snapshot(a.profile, a.backup)} 项到 {a.backup}")
     else:
         print(f"已恢复 {restore(a.profile, a.backup)} 项到 {a.profile}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

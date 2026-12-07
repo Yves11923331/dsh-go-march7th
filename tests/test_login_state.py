@@ -1,0 +1,118 @@
+"""登录态：cookie 检测与快照/恢复的单测（只用临时目录，不碰真实 profile）。"""
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+import tests.helpers  # noqa: F401  (把 运行时/ 加入 sys.path)
+import 登录态
+from tests.helpers import make_runtime
+from m7a import paths
+
+
+def make_cookie_db(path: Path, names=()) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    try:
+        con.execute("create table cookies(name text)")
+        con.executemany("insert into cookies(name) values (?)", [(n,) for n in names])
+        con.commit()
+    finally:
+        con.close()
+    return path
+
+
+class LoginStateTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.profile = Path(self.tmp.name) / "profile"
+
+    def test_logged_in_when_cookie_present(self):
+        make_cookie_db(self.profile / "Default/Network/Cookies", ("ltoken", "ltuid_v2"))
+        self.assertIs(登录态.login_state(self.profile), True)
+        self.assertTrue(登录态.has_login_cookie(self.profile))
+
+    def test_not_logged_in_when_cookie_missing(self):
+        make_cookie_db(self.profile / "Default/Network/Cookies", ("other",))
+        self.assertIs(登录态.login_state(self.profile), False)
+        self.assertFalse(登录态.has_login_cookie(self.profile))
+
+    def test_no_cookie_file_is_false(self):
+        self.assertIs(登录态.login_state(self.profile), False)
+
+    def test_corrupt_db_is_unknown_not_false(self):
+        p = self.profile / "Default/Network/Cookies"
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b"this is not a sqlite database")
+        self.assertIsNone(登录态.login_state(self.profile))
+
+    def test_legacy_cookie_location(self):
+        make_cookie_db(self.profile / "Default/Cookies", ("account_mid_v2",))
+        self.assertIs(登录态.login_state(self.profile), True)
+
+
+class SnapshotRestoreTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.profile = self.root / "profile"
+        make_cookie_db(self.profile / "Default/Network/Cookies", ("ltoken",))
+        (self.profile / "Local State").write_text("{}", encoding="utf-8")
+        (self.profile / "Default").mkdir(exist_ok=True)
+        (self.profile / "Default/Preferences").write_text("{}", encoding="utf-8")
+        storage = self.profile / "Default/Local Storage/leveldb"
+        storage.mkdir(parents=True)
+        (storage / "000001.log").write_text("data", encoding="utf-8")
+        (storage / "LOCK").write_text("", encoding="utf-8")
+
+    def test_snapshot_copies_key_items(self):
+        dest = self.root / "backup"
+        self.assertEqual(登录态.snapshot(self.profile, dest), 4)
+        self.assertTrue((dest / "Default/Network/Cookies").is_file())
+        self.assertTrue((dest / "Local State").is_file())
+        self.assertTrue((dest / "Default/Preferences").is_file())
+        self.assertTrue((dest / "Default/Local Storage/leveldb/000001.log").is_file())
+        # LOCK 是 sqlite 的锁文件，不备份
+        self.assertFalse((dest / "Default/Local Storage/leveldb/LOCK").exists())
+
+    def test_restore_writes_back(self):
+        dest = self.root / "backup"
+        登录态.snapshot(self.profile, dest)
+        fresh = self.root / "fresh"
+        self.assertEqual(登录态.restore(fresh, dest), 4)
+        self.assertEqual((fresh / "Local State").read_text(encoding="utf-8"), "{}")
+        self.assertTrue((fresh / "Default/Network/Cookies").is_file())
+
+    def test_restore_without_backup_is_zero(self):
+        self.assertEqual(登录态.restore(self.profile, self.root / "nope"), 0)
+
+    def test_describe_shape(self):
+        dest = self.root / "backup"
+        登录态.snapshot(self.profile, dest)
+        d = 登录态.describe(self.profile, dest)
+        self.assertEqual(set(d), {"profile", "backup_exists", "profile_logged_in",
+                                  "backup_logged_in"})
+        self.assertTrue(d["backup_exists"])
+        self.assertIs(d["profile_logged_in"], True)
+        self.assertIs(d["backup_logged_in"], True)
+
+
+class DefaultsTest(unittest.TestCase):
+    def test_reads_config_via_core(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_runtime(Path(tmp))
+            profile, backup = 登录态.默认位置(paths.Paths(repo))
+            self.assertEqual(profile, str(Path(tmp) / "profile"))
+            self.assertEqual(backup, str(Path(tmp) / "backup"))
+
+    def test_missing_config_gives_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp) / "repo"
+            profile, backup = 登录态.默认位置(paths.Paths(empty))
+            self.assertEqual((profile, backup), ("", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

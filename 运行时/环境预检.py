@@ -37,8 +37,9 @@ def 检查():
         memfd = True
     except Exception as e:
         说明 = f"（{type(e).__name__}: {e}）"
+    # 单独一项不判致命：/dev/shm 能用时它被挡也照样跑，两条都不通才致命（见 main）。
     结果.append(("memfd_create 可用", memfd,
-                 "和 /dev/shm 至少要有一样，两个都没有就必定 SIGTRAP" + 说明, True))
+                 "和 /dev/shm 至少要有一样，两个都没有就必定 SIGTRAP" + 说明, False))
 
     # 3. /tmp：加了 --disable-dev-shm-usage 后 Chrome 用它
     临时 = False
@@ -69,8 +70,8 @@ def main():
     for 项, 通过, 说明, 致命 in 结果:
         print(f"  [{'OK  ' if 通过 else '注意'}] {项:<22} {说明}")
 
-    共享内存 = next(通过 for 项, 通过, _, _ in 结果 if 项.startswith("/dev/shm")) or \
-        next(通过 for 项, 通过, _, _ in 结果 if 项.startswith("memfd"))
+    共享内存 = any(通过 for 项, 通过, _, _ in 结果
+                if 项.startswith(("/dev/shm", "memfd")))
     致命失败 = [项 for 项, 通过, _, 致命 in 结果 if 致命 and not 通过]
 
     print()
@@ -82,6 +83,7 @@ def main():
         return 1
     if not 共享内存:
         print("结论：共享内存两条路都不通，Chrome 大概率起不来。")
+        print("Chrome 会在子进程里 CHECK 失败、报 SIGTRAP 后就退，且不打 FATAL。")
         return 1
     print("结论：关键条件都在，可以继续装/跑。")
     return 0

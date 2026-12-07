@@ -2,7 +2,8 @@
 """控制台「登录」页的后端：手机号 / 短信验证码 / 人机验证点图。
 
 和 `扫码登录.py` 的分工：那个负责「切到扫码并导出二维码」，这个负责「在登录框里
-填字、点按钮、按坐标点图」。两者都只碰云游戏的登录 iframe。
+填字、点按钮、按坐标点图」。两者都只碰云游戏的登录 iframe，CDP 连接与收发包
+统一走 `m7a.cdp.Session`。
 
 **安全边界（改代码前先读）**：
   - 只操作 URL 含 `login-platform` 的登录框，不碰游戏画面和主页面。
@@ -17,8 +18,14 @@
 """
 import json
 import sys
+from pathlib import Path
 
-端口 = (9222, 9223)
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from m7a import paths as paths_mod  # noqa: E402
+
 最多字符 = 40
 允许类型 = {"tel", "text", "number", "search", ""}
 # 只点登录流程里认得的按钮；认不出的让用户用「点图」，避免这里变成任意点击器。
@@ -44,13 +51,12 @@ class 会话:
     """一次请求一个会话；用完就关，不跨请求缓存输入内容。"""
 
     def __init__(self):
-        import 扫码登录 as q  # 复用它的 CDP 连接与登录框定位
-        ws = q.连()
-        if not ws:
+        import 扫码登录 as q  # 复用它的连接与登录框定位（CDP 收发在 m7a.cdp）
+        session = q.连()
+        if session is None:
             raise 无浏览器()
         self.q = q
-        self.ws = ws
-        self.cdp = q.Cdp(ws)
+        self.ws = session
 
     def __enter__(self):
         return self
@@ -58,15 +64,15 @@ class 会话:
     def __exit__(self, *a):
         try:
             self.ws.close()
-        except Exception:
+        except Exception:                # noqa: BLE001 —— 关不上不影响请求
             pass
 
     # ---------- 底层 ----------
     def ev0(self, expr):
         """主页面（登录框的宿主页面）里求值。"""
-        r = self.cdp.call("Runtime.evaluate", {
+        r = self.ws.call("Runtime.evaluate", {
             "expression": expr, "returnByValue": True, "awaitPromise": True})
-        return r.get("result", {}).get("value")
+        return (r.get("result") or {}).get("value")
 
     def 登录框(self):
         """返回 (frameId, ctx, iframe 在主页面里的矩形)；没有就抛 无登录框。"""
@@ -74,13 +80,16 @@ class 会话:
                          "if(!f)return null;const r=f.getBoundingClientRect();"
                          "if(r.width<10||r.height<10)return null;"
                          "return {x:r.x,y:r.y,w:r.width,h:r.height}})()")
-        fid, ctx = self.cdp.登录框()
+        fid, ctx = self.q.登录框(self.ws)
         if ctx is None or not 矩形:
             raise 无登录框()
         return fid, ctx, 矩形
 
     def ev(self, ctx, expr):
-        return self.cdp.ev(ctx, expr)
+        r = self.ws.call("Runtime.evaluate", {
+            "expression": expr, "contextId": ctx,
+            "returnByValue": True, "awaitPromise": True})
+        return (r.get("result") or {}).get("value")
 
     # ---------- 状态 ----------
     def 状态(self):
@@ -174,22 +183,25 @@ class 会话:
                         "return !!(f&&f.getClientRects().length)})()")
         if not 自检:
             raise 无登录框()
-        self.cdp.点(x, y)
+        self.ws.click_point(float(x), float(y))
         return {"ok": True}
 
     def 截图(self):
         """整页视口截图（含登录框），用于人机验证点图。返回 (PNG bytes, 宽, 高)。"""
         import base64
-        视口 = self.cdp.call("Page.getLayoutMetrics").get("cssLayoutViewport") or {}
-        r = self.cdp.call("Page.captureScreenshot", {
+        视口 = self.ws.call("Page.getLayoutMetrics").get("cssLayoutViewport") or {}
+        r = self.ws.call("Page.captureScreenshot", {
             "format": "png", "fromSurface": True,
-            "captureBeyondViewport": False})
+            "captureBeyondViewport": False}, timeout=15.0)
         return (base64.b64decode(r["data"]),
                 int(视口.get("clientWidth") or 0), int(视口.get("clientHeight") or 0))
 
 
 def 命令行():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    if cmd in ("-h", "--help"):
+        print(__doc__)
+        return 0
     try:
         with 会话() as s:
             if cmd == "status":
@@ -197,8 +209,10 @@ def 命令行():
                 return 0
             if cmd == "shot":
                 data, w, h = s.截图()
-                out = sys.argv[2] if len(sys.argv) > 2 else "运行时/日志/登录页.png"
-                with open(out, "wb") as f:
+                out = Path(sys.argv[2]) if len(sys.argv) > 2 else \
+                    paths_mod.default().logs / "登录页.png"
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with out.open("wb") as f:
                     f.write(data)
                 print(f"{out} {w}x{h}")
                 return 0

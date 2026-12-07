@@ -11,20 +11,26 @@
 
 测完的结果（--挑选 时）：
     运行时/.源.json   ← pip / chromium / m7a 用哪个源；安装.sh 和 体检.py 都读它
+
+路径和配置只从 `m7a.paths` 取，`.源.json` 的读写走 `m7a.state`（原子写）。
 """
 import argparse
 import concurrent.futures
-import json
 import platform
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-CACHE = HERE / ".源.json"
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from m7a import paths, state  # noqa: E402
+
+P = paths.default()
 
 候选 = {
     "chromium": [
@@ -52,11 +58,16 @@ def 平台():
 
 
 def 清单版本():
-    """从 依赖清单.yaml 里抠版本，抠不到用默认值（避免为了读 yaml 先装 ruamel）。"""
-    p = ROOT / "依赖清单.yaml"
-    if not p.exists():
+    """从 依赖清单.yaml 里抠版本，抠不到用默认值（避免为了读 yaml 先装 ruamel）。
+
+    `m7a` 目前没有 manifest 模块（清单是声明式的、只有 体检.py 用 ruamel 读），
+    所以这里只按行取版本号，但文件位置走 `paths`，不再自己推仓库根。
+    """
+    p = P.repo / "依赖清单.yaml"
+    try:
+        t = p.read_text(encoding="utf-8")
+    except OSError:
         return "159.0.8154.6", "159.0.8154.0"
-    t = p.read_text(encoding="utf-8")
     c = re.search(r"chromium:.*?version:\s*\"?([\d.]+)", t, re.S)
     d = re.search(r"chromedriver:.*?version:\s*\"?([\d.]+)", t, re.S)
     return (c.group(1) if c else "159.0.8154.6"), (d.group(1) if d else "159.0.8154.0")
@@ -97,7 +108,7 @@ def 测速(url, 上限, 超时=5, 带范围=True):
         if 带范围 and e.code in (400, 416, 501):
             return 测速(url, 上限, 超时, 带范围=False)
         return 0.0, 已
-    except Exception:
+    except (OSError, ValueError):
         return 0.0, 已
     dt = max(time.monotonic() - t0, 0.001)
     return 已 / 1048576 / dt, 已
@@ -141,16 +152,15 @@ def main():
             print("  → 全部失败，保持默认")
 
     if args.挑选 and 选择:
-        旧 = {}
-        if CACHE.exists():
-            try:
-                旧 = json.loads(CACHE.read_text(encoding="utf-8"))
-            except Exception:
-                旧 = {}
+        旧 = state.read_object(P.source)
         旧.update(选择)
         旧["测速时间"] = time.strftime("%Y-%m-%d %H:%M")
-        CACHE.write_text(json.dumps(旧, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"\n已写入 {CACHE}（安装.sh / 体检.py 会优先用它）")
+        try:
+            state.write_json(P.source, 旧, strict=True)
+        except (OSError, TypeError, ValueError) as e:
+            print(f"\n写不进 {P.source}：{e}", file=sys.stderr)
+            return 1
+        print(f"\n已写入 {P.source}（安装.sh / 体检.py 会优先用它）")
     return 0
 
 

@@ -16,6 +16,7 @@ import importlib.util
 import json
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,15 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from m7a import config as confmod  # noqa: E402
+from m7a import paths as paths_mod  # noqa: E402
+from m7a import state  # noqa: E402
+
+P = paths_mod.default()
 HOME = Path.home()
 TOOLS = HOME / "tools"
 M7A = HOME / "March7thAssistant"
@@ -48,10 +57,10 @@ profile默认 = M7A / "userdata" / "browser" / "Chrome"
 def manifest_path():
     """清单改过中文名，两个都认。"""
     for name in ("依赖清单.yaml", "manifest.yaml"):
-        p = ROOT / name
+        p = P.repo / name
         if p.exists():
             return p
-    return ROOT / "依赖清单.yaml"
+    return P.repo / "依赖清单.yaml"
 
 
 def load_manifest():
@@ -111,18 +120,12 @@ def check_binary(path, version_hint):
     return ok and (not version_hint or version_hint in text), text or "无法执行"
 
 
-def local_paths():
-    """读 运行时/本机路径.yaml（极简 key: value）。"""
-    conf = {}
-    p = Path(__file__).resolve().parent / "本机路径.yaml"
-    if p.exists():
-        for line in p.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or ":" not in line:
-                continue
-            k, v = line.split(":", 1)
-            conf[k.strip()] = v.split("#")[0].strip()
-    return conf
+def 读本机配置():
+    """从 运行时/本机路径.yaml 读 profile / 浏览器 / 上游（解析在 m7a.config）。
+
+    返回 `(config 或 None, 缺项, 警告)`；缺文件不抛异常，交给--修复 决定是否生成。
+    """
+    return confmod.load_optional(paths=P)
 
 
 def 写本机路径(工具目录: Path, 上游: Path):
@@ -138,12 +141,13 @@ def 写本机路径(工具目录: Path, 上游: Path):
 chromium: {工具目录 / exe}
 chromedriver: {工具目录 / drv}
 浏览器profile: {上游}/userdata/browser/Chrome
-登录态备份: {ROOT}/.session-backup
+登录态备份: {P.session_backup}
 三月七目录: {上游}
 
 截图上限MB: 50
 """
-    p = Path(__file__).resolve().parent / "本机路径.yaml"
+    p = P.config
+    p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(内容, encoding="utf-8")
     print(f"[修复] 已生成 {p.name}（按默认位置）")
     return p
@@ -151,11 +155,7 @@ chromedriver: {工具目录 / drv}
 
 def 缓存源() -> dict:
     """读 测速.py --挑选 写下的 运行时/.源.json（没有就空）。"""
-    p = Path(__file__).resolve().parent / ".源.json"
-    try:
-        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-    except Exception:
-        return {}
+    return state.read_object(P.source)
 
 
 def 选源地址(info_url: str, plat: str, cn: bool) -> str:
@@ -187,20 +187,27 @@ def 下载(url, dest: Path):
     tmp = dest.with_suffix(dest.suffix + ".part")
     import time as _time
     开始 = _time.time()
-    with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
-        总 = int(r.headers.get("Content-Length") or 0)
-        已 = 0
-        while True:
-            buf = r.read(1 << 20)
-            if not buf:
-                break
-            f.write(buf)
-            已 += len(buf)
-            if 总 and 已 % (16 << 20) < (1 << 20):
-                现在 = _time.time()
-                速率 = (已 / 1048576) / max(现在 - 开始, 0.001)
-                print(f"  {已 / 1048576:.0f}/{总 / 1048576:.0f}MB  {速率:.1f}MB/s", flush=True)
-    tmp.rename(dest)
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
+            总 = int(r.headers.get("Content-Length") or 0)
+            已 = 0
+            while True:
+                buf = r.read(1 << 20)
+                if not buf:
+                    break
+                f.write(buf)
+                已 += len(buf)
+                if 总 and 已 % (16 << 20) < (1 << 20):
+                    现在 = _time.time()
+                    速率 = (已 / 1048576) / max(现在 - 开始, 0.001)
+                    print(f"  {已 / 1048576:.0f}/{总 / 1048576:.0f}MB  {速率:.1f}MB/s", flush=True)
+        tmp.rename(dest)
+    except BaseException:
+        try:
+            tmp.unlink()          # 下了一半就失败：别把 .part 留给下一次误判
+        except OSError:
+            pass
+        raise
     print(f"[修复] 下载完成 {dest}（{dest.stat().st_size / 1048576:.0f}MB）")
 
 
@@ -314,11 +321,18 @@ def 小助手版本(小助手目录):
         sha = ""
     if not sha:
         return "读不到 git 版本（可能不是 git 安装）", ""
+    基线 = ""
+    版本文件 = P.runtime / "小助手版本.yaml"
     try:
-        from ruamel.yaml import YAML
-        基线 = (YAML(typ="safe").load((ROOT / "运行时" / "小助手版本.yaml").read_text(encoding="utf-8")) or {}).get("commit", "")
-    except Exception:
-        基线 = ""
+        text = 版本文件.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    if text:                              # 基线读不到只影响提示，不算检查失败
+        try:
+            from ruamel.yaml import YAML
+            基线 = (YAML(typ="safe").load(text) or {}).get("commit", "")
+        except Exception:                 # noqa: BLE001 —— 含 ruamel 未装/文件格式坏
+            基线 = ""
     基线 = str(基线 or "").strip()
     if not 基线:
         return f"{sha}（未记录基线）", "确认这版能跑后，把 commit 写进 运行时/小助手版本.yaml"
@@ -363,7 +377,8 @@ def 检查(args, m):
     if libs and plat.startswith("linux") and libs.get("check"):
         缺库 = []
         for lib in libs.get("libs") or []:
-            if run(["sh", "-c", libs["check"].format(lib=lib)])[0] is False:
+            # 库名来自清单，仍然 quote 一次：拼进 sh -c 的字符串不能有注入面。
+            if run(["sh", "-c", libs["check"].format(lib=shlex.quote(str(lib)))])[0] is False:
                 缺库.append(lib)
         rows.append({"id": "系统库", "ok": not 缺库,
                      "detail": "齐全" if not 缺库 else "缺 " + ", ".join(缺库),
@@ -377,7 +392,11 @@ def 检查(args, m):
         详情, 提示 = 小助手版本(args.upstream_dir)
         rows.append({"id": "三月七小助手版本", "ok": True, "detail": 详情, "hint": 提示})
 
-    后端, 后端详情 = check_backend(args.upstream_dir)
+    # 上游目录不存在时还去它里面跑 python 只会白等；直接给「目录不存在」。
+    if ok:
+        后端, 后端详情 = check_backend(args.upstream_dir)
+    else:
+        后端, 后端详情 = "?", "目录不存在（先 clone 上游）"
     rows.append({"id": "m7a 后端", "ok": 后端 == "cloud", "detail": 后端详情,
                  "hint": "" if 后端 == "cloud" else "把 config.yaml 的 control_backend 改成 cloud"})
     return rows, plat
@@ -427,28 +446,33 @@ def 修复(args, m, plat, rows):
 
 
 def main():
-    # 先看配置：没有就先按默认位置生成（--修复 时）
-    conf = local_paths()
+    # 先看配置：没有就先按默认位置生成（只在 --修复 时写文件）
+    cfg, _缺项, _警告 = 读本机配置()
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--修复", "--fix", dest="修复", action="store_true",
                     help="缺什么装什么，装完再体检一次")
     ap.add_argument("--cn", action="store_true",
                     help="浏览器改走 npmmirror 镜像（国内快很多）")
-    ap.add_argument("--chromium", default=conf.get("chromium", "") or str(
+    ap.add_argument("--chromium", default=str(cfg.chromium) if cfg else str(
         TOOLS / ("chrome-linux-arm64/chrome" if detect_platform_key() == "linux-arm64" else "chrome-linux64/chrome")),
         help="默认取 本机路径.yaml 的 chromium")
-    ap.add_argument("--driver", default=conf.get("chromedriver", "") or str(
+    ap.add_argument("--driver", default=str(cfg.chromedriver) if cfg else str(
         TOOLS / ("chromedriver-linux-arm64/chromedriver" if detect_platform_key() == "linux-arm64"
                  else "chromedriver-linux64/chromedriver")),
         help="默认取 本机路径.yaml 的 chromedriver")
-    ap.add_argument("--upstream-dir", default=conf.get("三月七目录", "") or str(M7A),
+    ap.add_argument("--upstream-dir", default=str(cfg.m7a_dir) if cfg else str(M7A),
                     help="默认取 本机路径.yaml 的三月七目录")
     args = ap.parse_args()
 
-    if args.修复 and not conf:
+    # 只有「配置文件根本不存在」才生成；已有但缺键的不覆盖，避免抹掉用户手改。
+    if args.修复 and not P.config.exists():
         写本机路径(TOOLS, Path(args.upstream_dir))
-        conf = local_paths()
+        cfg, _缺项, _警告 = 读本机配置()
+        if cfg is not None:
+            args.chromium = str(cfg.chromium)
+            args.driver = str(cfg.chromedriver)
+            args.upstream_dir = str(cfg.m7a_dir)
 
     m = load_manifest()
     rows, plat = 检查(args, m)
