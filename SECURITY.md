@@ -49,4 +49,4 @@
 不要贴 `.session-backup` 内容、cookie 值、截图里的 UID、或任何 Key。
 需要附件时先自己打码，或先开一个不含敏感信息的 issue 说明情况。
 
-上游 [March7thAssistant](https://github.com/moesnow/March7thAssistant) 自身的问题请报给上游。
+上游 [March7thAssistant](https://github.com/moesnow/March7thAssistant) 自身的问题请报给小助手项目。
