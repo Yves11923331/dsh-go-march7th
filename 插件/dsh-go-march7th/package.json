@@ -78,6 +78,19 @@
             "session.tab",
             "features"
           ]
+        },
+        {
+          "id": "records",
+          "title": {
+            "zh": "介入记录",
+            "en": "Incident records"
+          },
+          "icon": "list",
+          "placement": [
+            "chat.panel",
+            "session.tab",
+            "features"
+          ]
         }
       ]
     }

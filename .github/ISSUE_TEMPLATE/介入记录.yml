@@ -1,0 +1,57 @@
+name: 介入记录
+description: AI 陪跑/手动处理时遇到的、脚本自己解决不了的问题
+title: "[介入] "
+labels: ["介入记录"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢补充。提之前请把 **uid、手机号、cookie、二维码、本机路径** 删掉，
+        截图也看一眼右上角的账号信息。
+
+        面板「介入记录」里点一条会自动生成脱敏过的预填版本，复制过来更快。
+  - type: input
+    id: task
+    attributes:
+      label: 任务
+      description: 几号 + 任务名，大概跑了多久
+      placeholder: "6 差分宇宙，跑了 20 分钟"
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 现象
+      description: 卡在哪个界面、报了什么、日志最后几行
+      placeholder: |
+        卡在「探索中断」结算页；日志一直刷「未识别出任何界面」
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: 试过什么
+      description: 点过什么、重启过什么、AI 陪跑自愈了几次
+      placeholder: |
+        陪跑点了两次「返回主界面」，第一次成功；
+        第二次会话被顶掉，重新扫码后恢复。
+  - type: textarea
+    id: env
+    attributes:
+      label: 环境
+      description: 安卓版本/机型、启动器、小助手 commit、画质档位
+      placeholder: |
+        Android 15 / 某机型；dsh-go；小助手 59cead2；标清
+  - type: checkboxes
+    id: redact
+    attributes:
+      label: 脱敏确认
+      options:
+        - label: 上面没有账号、手机号、cookie、二维码
+          required: true
+  - type: checkboxes
+    id: upload
+    attributes:
+      label: 其它
+      options:
+        - label: 同意把这条记录汇总进 故障预案.md / 文档

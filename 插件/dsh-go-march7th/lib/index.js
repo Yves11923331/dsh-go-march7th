@@ -5,6 +5,7 @@
 //   状态条、主控台、维护都吃同一份 状态()，动作之后再 唤醒() 让状态条立刻变，
 //   破坏性操作（清理 / 恢复登录态）改成两步确认。
 import path from 'node:path'
+import { readFileSync, readdirSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import {
   RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readConsoleToken, readLockPid,
@@ -13,7 +14,7 @@ import {
 import {
   任务, 任务表, 快照, 作废, 唤醒, 订阅状态, 条文案, 截, 记启动, 状态, 配置, 键,
 } from './status.js'
-import { consoleView, logView, maintView, words } from './view.js'
+import { consoleView, logView, maintView, recordsView, words } from './view.js'
 import { 人类间隔, 读设置, 写设置 } from './settings.js'
 
 export const name = 'dsh-go-march7th'
@@ -111,12 +112,20 @@ async function 控制台数据(scope, caps) {
   // 低功耗只是「可能的原因」，不能盖掉更具体的建议（待确认协议 / 待扫码 / 没配置）。
   // 只在这一轮确实按失败提示时接上；超时、中断、待登录都不算识别失败。
   const 低功耗提示 = !低功耗 ? '' : (s.hintKind === 'fail' ? w.powerFail : w.powerAside)
+  const 陪跑 = 读陪跑(repo)
+  const copilotText = !陪跑 ? '' : (陪跑.状态 === '需介入'
+    ? `${w.ai}：${w.copilotHelp}（事件 ${陪跑.事件 ?? 0} 条，自愈 ${陪跑.自愈 ?? 0} 次）`
+    : `${w.ai}：${w.copilotOn}（事件 ${陪跑.事件 ?? 0} 条）`)
   return {
     statusText: s.statusText,
     lastText: s.lastText,
     doctorRows: 体检行,
     ...文本组(s),
-    hintText: [s.hintText, s.running ? '' : 低功耗提示].filter(Boolean).join(' '),
+    // 开始 / 停止是同一个按钮：标签跟着「有没有锁」走，不用记两个键。
+    runLabel: s.running ? (s.mins ? w.stopMins(s.mins) : w.stop) : w.start,
+    copilotText,
+    hintText: [陪跑?.状态 === '需介入' ? w.hintHelp : '', s.hintText,
+      s.running ? '' : 低功耗提示, copilotText].filter(Boolean).join(' '),
     selectedLabel: t ? `${w.picked}${t.no} ${t.name}（${t.time}）` : w.pick,
     logName: s.logName,
     ...控制台字段(w),
@@ -166,6 +175,97 @@ function 巡检指令(设, 目标) {
 
 function 目标名(w) {
   return { this_session: w.targetHere, new_once: w.targetDedicated, new: w.targetFresh }
+}
+
+/** 陪跑状态：超过 10 分钟没更新就当它已经结束，别一直挂着「需介入」。 */
+function 读陪跑(repo) {
+  if (!repo) return null
+  try {
+    const d = JSON.parse(readFileSync(path.join(repo.dir, '运行时', '.陪跑.json'), 'utf8'))
+    if (!d?.更新 || Date.now() / 1000 - d.更新 > 600) return null
+    return d
+  } catch {
+    return null
+  }
+}
+
+function 记录目录(repo) {
+  return repo ? path.join(repo.dir, '私人', '介入记录') : ''
+}
+
+/** 记录目录里最近的条目，给「介入记录」面板用。 */
+function 记录行() {
+  const repo = findRepo()
+  if (!repo) return []
+  const dir = 记录目录(repo)
+  let files = []
+  try {
+    files = readdirSync(dir).filter((f) => f.endsWith('.json'))
+  } catch {
+    return []
+  }
+  return files.sort().reverse().slice(0, 15).map((f) => {
+    try {
+      const d = JSON.parse(readFileSync(path.join(dir, f), 'utf8'))
+      return {
+        title: `${d.需介入 ? '⚠ ' : ''}${d.任务 || '任务'} · ${d.结束 || d.开始 || ''}`,
+        subtitle: `${d.id} · ${(d.事件 || []).length} 条事件${d.结论 ? ' · 已写结论' : ''}`,
+        action: { id: 'record:open', args: { id: d.id } },
+      }
+    } catch {
+      return null
+    }
+  }).filter(Boolean)
+}
+
+/** 开始一个任务：合并按钮和原来的「开始」共用这一段，避免两套检查走偏。 */
+function 开跑(scope, event) {
+  const w = 语言(event)
+  const repo = findRepo()
+  if (!repo) return { toast: 截(w.noRepoShort, 40) }
+  if (Date.now() - 点过开始 < 启动窗口) return { toast: 截(w.busy, 40) }
+  const t = 任务(picked.get(键(scope)))
+  if (!t) return { toast: 截(w.pickFirst, 40) }
+  if (t.lock) return { toast: 截(`${w.locked}: ${t.lock}`, 40) }
+  // 先占住：pending 走 async，双击的第二下不该也进检查流程。
+  点过开始 = Date.now()
+  return {
+    pending: { label: 截(w.checking, 16), timeoutMs: 15_000 },
+    result: async () => {
+      // 起进程前问一次 flock：网页控制台那边起的任务这里也要拦住。
+      const snap = await 快照(true)
+      if (snap?.run?.running) {
+        点过开始 = 0
+        return { toast: 截(w.busy, 40) }
+      }
+      const d = new Date()
+      const stamp = `${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+        + `-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
+      const logPath = path.join(RUNS, `${stamp}-${t.no}-${t.id}.log`)
+      try {
+        launchTask({ repo: repo.dir, py: repo.py, task: t, logPath })
+        记启动(t)
+      } catch (e) {
+        点过开始 = 0
+        return { toast: 截(`${w.startFail} ${e?.message ?? e}`, 40) }
+      }
+      作废()
+      唤醒()
+      return { toast: 截(w.started(t.name), 40) }
+    },
+  }
+}
+
+/** 陪跑指令：插件叫不醒模型，所以把固定流程写死成一句话交给对话里的 AI。 */
+function 陪跑指令() {
+  return [
+    'AI 陪跑：跟着现在这次运行，处理脚本解决不了的问题（低推理）。',
+    '1. 用低推理子代理后台跑 `python3 运行时/陪跑.py attach`，每 2 分钟看一次它的输出。',
+    '2. 它写 `私人/介入记录/求助-*.md` 时，读简报 + 故障预案.md 判断；要动手只走',
+    '   `python3 运行时/操作.py <动作> --同意 "<我的原话>"`，先问我拿原话。',
+    '3. 处理完用 `python3 运行时/介入.py 记 <id> "<结论>"` 写回记录；脚本没覆盖的补进 故障预案.md。',
+    '4. 不点同意/协议、不扫码、不代付、不 kill -9。',
+  ].join('\n')
 }
 
 export function apply(ctx) {
@@ -266,6 +366,15 @@ export function apply(ctx) {
         return { copy: t.text.slice(-7900), toast: 截(w.logCopied, 40) }
       },
       maint: () => ({ open: 'panel:maint' }),
+      records: () => ({ open: 'panel:records' }),
+      // AI 陪跑：只在有锁时给指令；没有在跑的任务，先说清楚。
+      'ai:copilot': (scope, event) => {
+        const w = 语言(event)
+        const repo = findRepo()
+        if (!repo) return { toast: 截(w.noRepoShort, 40) }
+        if (!readLockPid(repo.dir)) return { toast: 截(w.aiNotRunning, 40) }
+        return { insert: 陪跑指令(), toast: 截(w.aiPromptReady, 40) }
+      },
       // 网页控制台开关：没开就起服务并把地址复制到剪贴板（桥只允许 https，
       // 本地 http 打不开浏览器）；已经在跑就再点一下关掉，不用记两个按钮。
       'console:toggle': (scope, event) => {
@@ -461,41 +570,24 @@ export function apply(ctx) {
             toast: 截(`${w.selected}${t.no} ${t.name}`, 40),
           }
         },
-        start: (scope, event) => {
+        start: (scope, event) => 开跑(scope, event),
+        // 一个按钮：有锁就停，没锁就开。锁在 /proc 里校验过，pid 复用的不算。
+        'run:toggle': (scope, event) => {
           const w = 语言(event)
           const repo = findRepo()
           if (!repo) return { toast: 截(w.noRepoShort, 40) }
-          if (Date.now() - 点过开始 < 启动窗口) return { toast: 截(w.busy, 40) }
-          const t = 任务(picked.get(键(scope)))
-          if (!t) return { toast: 截(w.pickFirst, 40) }
-          if (t.lock) return { toast: 截(`${w.locked}: ${t.lock}`, 40) }
-          // 先占住：pending 走 async，双击的第二下不该也进检查流程。
-          点过开始 = Date.now()
-          return {
-            pending: { label: 截(w.checking, 16), timeoutMs: 15_000 },
-            result: async () => {
-              // 起进程前问一次 flock：网页控制台那边起的任务这里也要拦住。
-              const snap = await 快照(true)
-              if (snap?.run?.running) {
-                点过开始 = 0
-                return { toast: 截(w.busy, 40) }
-              }
-              const d = new Date()
-              const stamp = `${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
-                + `-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
-              const logPath = path.join(RUNS, `${stamp}-${t.no}-${t.id}.log`)
-              try {
-                launchTask({ repo: repo.dir, py: repo.py, task: t, logPath })
-                记启动(t)
-              } catch (e) {
-                点过开始 = 0
-                return { toast: 截(`${w.startFail} ${e?.message ?? e}`, 40) }
-              }
-              作废()
-              唤醒()
-              return { toast: 截(w.started(t.name), 40) }
-            },
+          const pid = readLockPid(repo.dir)
+          if (pid) {
+            try {
+              process.kill(pid, 'SIGTERM')
+            } catch {
+              return { toast: 截(w.stopFail, 40) }
+            }
+            作废()
+            唤醒()
+            return { toast: 截(w.stopping, 40), refresh: true }
           }
+          return 开跑(scope, event)
         },
         stop: (scope, event) => {
           const w = 语言(event)
@@ -535,6 +627,33 @@ export function apply(ctx) {
         }
       },
       actions: { ...共用 },
+    })
+
+    // 介入记录：陪跑写在本机（私人/介入记录/），这里只负责列出来；
+    // 点一条 → 生成已脱敏的 GitHub issue 预填地址，提交这一步永远由人在浏览器里点。
+    ctx.dshGo.panel('records', {
+      view: (scope, caps) => recordsView(caps, 记录行(), Boolean(记录目录(findRepo()))),
+      data: () => {},
+      actions: {
+        ...共用,
+        'record:open': (scope, event) => {
+          const w = 语言(event)
+          const repo = findRepo()
+          const id = String(event?.value?.id ?? event?.args?.id ?? '')
+          if (!repo || !id) return { toast: 截(w.recordsNone, 40) }
+          return {
+            pending: { label: 截(w.checking, 16), timeoutMs: 10_000 },
+            result: async (signal) => {
+              const r = await run(repo.py, [path.join(repo.dir, '运行时', '介入.py'), '链接', id], {
+                cwd: repo.dir, timeout: 9_000, signal,
+              })
+              const url = (String(r.out).match(/https:\/\/\S+/) || [])[0]
+              if (r.code !== 0 || !url) return { toast: 截(w.opFail, 40) }
+              return { link: url, toast: 截(w.recordsOpened, 40) }
+            },
+          }
+        },
+      },
     })
 
     ctx.dshGo.panel('maint', {

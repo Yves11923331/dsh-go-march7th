@@ -7,7 +7,19 @@ const WORDS = {
     hint: '先点一个任务，再按「开始运行」。云游戏按分钟计费，非必要别跑完整运行。',
     pick: '还没选任务。',
     picked: '已选：',
-    start: '开始运行', stop: '停止', logs: '日志', maint: '维护',
+    start: '▶ 开始运行', stop: '■ 停止', stopMins: (m) => `■ 停止 · ${m} 分`,
+    stoppingShort: '收尾中…', logs: '日志', maint: '维护',
+    ai: 'AI 陪跑', aiTitle: 'AI 陪跑（低推理）',
+    aiSub: '让 AI 跟着这次运行：脚本解决不了的问题由它判断、记录、按预案处理',
+    aiNotRunning: '先开始一个任务，再点 AI 陪跑',
+    aiPromptReady: '陪跑指令已放进输入框，点发送',
+    records: '介入记录', recordsTitle: '介入记录',
+    recordsHint: '最近 15 条。点一条在浏览器打开预填的 GitHub issue；已脱敏，提交前你自己再看一眼。',
+    recordsEmpty: '还没有记录。AI 陪跑碰到处理不了的问题时才会写。',
+    recordsNone: '没找到记录目录', recordsDev: '记录目录在 私人/介入记录/',
+    recordsOpened: '已打开 GitHub 新建 issue，确认后自己点提交',
+    hintHelp: 'AI 陪跑碰到处理不了的问题：看「介入记录」，或按故障预案处理。',
+    stripHelp: '⚠ 需介入', copilotOn: '陪跑中', copilotHelp: '需介入',
     refresh: '刷新', home: '回主控', web: '开控制台', locked: '跑不了', task: '任务',
     logCopy: '复制全文', logCopied: '日志已复制',
     logOpen: '看全文（控制台）', logOpened: '已复制日志页地址，用浏览器打开看全文',
@@ -106,7 +118,19 @@ const WORDS = {
     hint: 'Tap a task, then run. Cloud gaming bills by the minute.',
     pick: 'No task selected.',
     picked: 'Selected: ',
-    start: 'Run', stop: 'Stop', logs: 'Log', maint: 'Maint',
+    start: '▶ Run', stop: '■ Stop', stopMins: (m) => `■ Stop · ${m}m`,
+    stoppingShort: 'Stopping…', logs: 'Log', maint: 'Maint',
+    ai: 'AI copilot', aiTitle: 'AI copilot (low effort)',
+    aiSub: 'Let the AI follow this run: judge, record and fix what the script cannot',
+    aiNotRunning: 'Start a task first, then tap AI copilot',
+    aiPromptReady: 'Copilot prompt placed in composer; send it',
+    records: 'Incidents', recordsTitle: 'Incident records',
+    recordsHint: 'Latest 15. Tap one to open a prefilled GitHub issue; already redacted, review before submitting.',
+    recordsEmpty: 'No records yet. The copilot writes one only when it gets stuck.',
+    recordsNone: 'Record folder not found', recordsDev: 'Records live in 私人/介入记录/',
+    recordsOpened: 'Opened a prefilled GitHub issue; submit it yourself after review',
+    hintHelp: 'The copilot hit something it cannot fix: open Incidents, or follow the playbook.',
+    stripHelp: '⚠ Needs you', copilotOn: 'copilot', copilotHelp: 'needs you',
     refresh: 'Refresh', home: 'Back', web: 'Web console', locked: 'locked', task: 'task',
     logCopy: 'Copy all', logCopied: 'Log copied',
     logOpen: 'Full log (console)', logOpened: 'Copied log page URL; open it in a browser for the full log',
@@ -262,11 +286,20 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
   children.push({
     type: 'actions',
     items: [
-      { label: w.start, action: 'start', style: 'primary' },
-      { label: w.stop, action: 'stop' },
+      // 开始 / 停止合成一个：有锁就是「停」，没锁就是「开」，标签跟状态走。
+      { label: { $: 'data.runLabel' }, action: 'run:toggle', style: 'primary' },
       { label: w.logs, action: 'logs' },
       { label: w.maint, action: 'maint' },
     ],
+  })
+  // AI 陪跑：不自己起模型，只把一段固定指令放进输入框（和「带我登录」同一条路）。
+  children.push({
+    type: 'list',
+    items: [{ title: w.aiTitle, subtitle: w.aiSub, action: 'ai:copilot' }],
+  })
+  children.push({
+    type: 'actions',
+    items: [{ label: w.records, action: 'records' }],
   })
   // 扫码要去控制台；一个开关：没开就起服务并复制地址，开着再点就关掉。
   // 按钮文字绑 data.*，状态变了不用重建视图。
@@ -316,6 +349,26 @@ export function logView(caps) {
       },
     ],
   }
+}
+
+/** 介入记录：一条一行，点了去 GitHub 预填 issue（提交仍在浏览器里由人点）。 */
+export function recordsView(caps, rows = [], found = true) {
+  const w = words(caps)
+  const children = [{ type: 'text', text: w.recordsHint, tone: 'muted' }]
+  if (!found) children.push({ type: 'callout', text: w.recordsNone, tone: 'warn' })
+  if (!rows.length) {
+    children.push({ type: 'text', text: w.recordsEmpty, tone: 'muted' })
+  } else {
+    children.push({ type: 'list', items: rows })
+  }
+  children.push({
+    type: 'actions',
+    items: [
+      { label: w.refresh, action: 'refresh' },
+      { label: w.home, action: 'home' },
+    ],
+  })
+  return { type: 'stack', title: w.recordsTitle, children }
 }
 
 /** 维护：状态 + 快捷动作在上，清理 / 登录态 / 设置折叠收纳，避免一屏堆满。 */

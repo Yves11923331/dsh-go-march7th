@@ -7,6 +7,7 @@
 //   跑的是哪个 → 插件自己写的 runs/state.json
 //   跑完什么结果 → 跑任务.py 外壳写的 runs/result.json
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
 import { findRepo, run, tasksCache, updateTasks } from './repo.js'
 
 /** 面板最多 15 秒刷一次，快照留 10 秒，三个面板共用一次 Python。 */
@@ -201,6 +202,8 @@ export function 状态(snap, w) {
   }
   // 兜底：任何路径都不许让「待扫码」压过已经确认的登录态。
   if (hintKind === 'login' && 已登录) hintKind = ''
+  // 陪跑卡住比「在跑」更该被看见：状态条变黄，点开有求助简报。
+  if (陪跑需介入()) hintKind = 'help'
 
   return {
     running,
@@ -241,6 +244,7 @@ function 建议文案(snap, ctx) {
   if (ctx.hintKind) {
     return {
       consent: w.hintConsent, login: w.hintLogin, fail: w.hintFail, setup: w.hintSetup,
+      help: w.hintHelp,
     }[ctx.hintKind] ?? ''
   }
   if (ctx.running) return ''
@@ -248,6 +252,18 @@ function 建议文案(snap, ctx) {
   if (登录.profile === true && 登录.backup !== true) return w.hintSnapshot
   if (!ctx.last && snap?.config?.ok !== false) return w.hintFirstRun
   return ''
+}
+
+/** 陪跑写下的求助标记：10 分钟没更新就当它已经结束。 */
+function 陪跑需介入() {
+  try {
+    const repo = findRepo()
+    if (!repo) return false
+    const d = JSON.parse(readFileSync(path.join(repo.dir, '运行时', '.陪跑.json'), 'utf8'))
+    return d?.状态 === '需介入' && Date.now() / 1000 - (d.更新 || 0) < 600
+  } catch {
+    return false
+  }
 }
 
 /** 「还差哪几项」：最多列两个，多的折成「等 N 项」。 */
@@ -261,6 +277,7 @@ function 缺项(list) {
 /** 状态条那一行（≤24 字）：未配置 → 在跑 → 待处理 → 空闲。 */
 export function 条文案(s, w) {
   if (!s.配置好) return { text: 截(w.stripSetup, 24), icon: 'warning', tone: 'warn' }
+  if (s.hintKind === 'help') return { text: 截(w.stripHelp, 24), icon: 'warning', tone: 'warn' }
   if (s.running) {
     const tail = s.mins ? ` · ${s.mins}${w.minute}` : ''
     return { text: 截(`${w.stripRun}${s.taskName}${tail}`, 24), icon: 'running', tone: 'info' }
