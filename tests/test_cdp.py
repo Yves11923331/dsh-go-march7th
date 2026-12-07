@@ -79,6 +79,13 @@ class CallTest(unittest.TestCase):
         with self.assertRaises(cdp.CdpError):
             session_with(handle).evaluate("1")
 
+    def test_transport_exceptions_become_cdp_error(self):
+        class Boom:
+            def send(self, payload):
+                raise RuntimeError("socket gone")
+        with self.assertRaises(cdp.CdpError):
+            cdp.Session(Boom()).call("X")
+
     def test_evaluate_value(self):
         s = session_with(lambda msg: [{"id": msg["id"],
                                        "result": {"result": {"value": 42}}}])

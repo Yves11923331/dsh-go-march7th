@@ -95,10 +95,12 @@ class Session:
                 if "error" in msg:
                     raise CdpError(str(msg["error"]))
                 return msg.get("result", {}) or {}
-        except (OSError, socket.timeout) as exc:
+        except CdpError:
+            raise
+        except socket.timeout as exc:
             raise CdpError(f"{method} 超时：{exc}") from exc
-        except ValueError as exc:
-            raise CdpError(f"{method} 收到坏数据：{exc}") from exc
+        except Exception as exc:          # websocket 自己的异常不继承 OSError，统一折成 CdpError
+            raise CdpError(f"{method} 失败：{type(exc).__name__}: {exc}") from exc
 
     def evaluate(self, expression: str, *, timeout: float = 10.0) -> Any:
         result = self.call("Runtime.evaluate",
