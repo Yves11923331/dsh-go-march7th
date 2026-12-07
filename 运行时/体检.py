@@ -31,6 +31,7 @@ if str(HERE) not in sys.path:
 from m7a import config as confmod  # noqa: E402
 from m7a import paths as paths_mod  # noqa: E402
 from m7a import state  # noqa: E402
+from m7a import version as version_mod  # noqa: E402
 
 P = paths_mod.default()
 HOME = Path.home()
@@ -483,9 +484,12 @@ def main():
         rows, plat = 检查(args, m)
 
     if args.json:
-        print(json.dumps({"platform": plat, "rows": rows}, ensure_ascii=False, indent=1))
+        print(json.dumps({"platform": plat, "version": version_mod.describe(P.repo),
+                          "rows": rows}, ensure_ascii=False, indent=1))
         return 0 if all(r["ok"] for r in rows) else 1
 
+    # 排障先问版本：体检结论要能和某个 tag 对上。
+    print(f"版本: {version_mod.describe(P.repo)}")
     print(f"平台: {plat}\n")
     width = max(len(r["id"]) for r in rows) + 2
     for r in rows:

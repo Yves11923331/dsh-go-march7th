@@ -1,0 +1,51 @@
+name: 上游变化周检
+
+# 长期维护最怕「外面变了没人知道」：小助手换提交、依赖出新版本，
+# 任务 id / 配置键 / 注入参数都可能跟着变。这里每周只做一件事：查、开 issue、不动代码。
+# 手动也能跑：Actions 页面 → 上游变化周检 → Run workflow。
+
+on:
+  schedule:
+    - cron: "0 1 * * 1"        # 每周一 01:00 UTC = 09:00 北京时间
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 查漂移
+        id: 查
+        run: |
+          set -euo pipefail
+          python3 运行时/查上游.py --json > /tmp/drift.json
+          cat /tmp/drift.json
+          echo "drift=$(python3 -c 'import json;print(str(json.load(open("/tmp/drift.json"))["drift"]).lower())')" >> "$GITHUB_OUTPUT"
+
+      - name: 有漂移就开 issue（已有 open issue 就追加评论）
+        if: steps.查.outputs.drift == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          标题="上游变化：小助手或依赖有新版本"
+          gh label create upstream --description "上游小助手或依赖版本变化" --color FBCA04 2>/dev/null || true
+          python3 运行时/查上游.py --正文 /tmp/drift.json > /tmp/正文.md
+          cat /tmp/正文.md
+          编号=$(gh issue list --label upstream --state open --search "上游变化 in:title" \
+            --json number -q '.[0].number' || true)
+          if [ -n "${编号:-}" ]; then
+            echo "已有 #$编号，追加评论"
+            gh issue comment "$编号" --body-file /tmp/正文.md
+          else
+            gh issue create --title "$标题" --label upstream --body-file /tmp/正文.md
+          fi

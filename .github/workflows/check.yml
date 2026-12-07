@@ -2,10 +2,14 @@ name: 检查
 
 # 只跑离线测试：不联网、不启动浏览器、不碰登录态。
 # 和本地 `bash 检查.sh` 是同一个入口，避免两边规矩分叉。
+#
+# tag 推上来时多一道校验：tag 名必须等于插件 package.json 的版本。
+# 2026-12-07 出过一次「发过又改、版本号没跟上」，让 tag 和包版本对不上成为硬错误。
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -27,3 +31,22 @@ jobs:
 
       - name: 全量检查
         run: bash 检查.sh
+
+  version-tag:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: tag 必须等于插件版本
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          want="${TAG#v}"
+          got=$(python3 -c 'import json;print(json.load(open("插件/dsh-go-march7th/package.json"))["version"])')
+          echo "tag=$want  package.json=$got"
+          if [ "$want" != "$got" ]; then
+            echo "::error::tag $TAG 与 插件/dsh-go-march7th/package.json（$got）不一致；请用 发版.sh 发版"
+            exit 1
+          fi

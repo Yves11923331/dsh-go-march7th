@@ -27,7 +27,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from m7a import cloudgame, config, cdp, exitcodes, locks, paths, procs, state, tasks, watcher  # noqa: E402
+from m7a import (cloudgame, config, cdp, exitcodes, locks, paths, procs, state,  # noqa: E402
+                 tasks, version, watcher)
 
 P = paths.default()
 DEBUG_PORT = 9222
@@ -260,6 +261,7 @@ def main() -> int:
                 fh.flush()
                 print(msg, flush=True)
 
+            说(f"== 版本 {version.describe(P.repo)} ==")
             说(f"== 功耗模式：{MODE_NAME[mode]}（画质 {quality}）==")
             if mode == "low":
                 说("提示：低功耗模式用标清画质省电，截图识别可能下降；任务失败可切回标准模式重试。")

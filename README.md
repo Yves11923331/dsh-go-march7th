@@ -123,6 +123,7 @@ python3 运行时/控制台.py
 | 导出登录二维码 | `python3 运行时/扫码登录.py [--等待]` |
 | 提交前自查 | `python3 自查.py` |
 | 全量检查（改代码后） | `bash 检查.sh`（编译 + 单测 + 插件测试 + 自查） |
+| 查小助手/依赖有没有变 | `python3 运行时/查上游.py`（每周 CI 也会开 issue） |
 | 跑单测 | `python3 -m unittest discover -s tests -t .` |
 
 ## 已知限制

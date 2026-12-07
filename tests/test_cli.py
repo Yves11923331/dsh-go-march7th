@@ -42,8 +42,10 @@ class PanelTest(Fixture):
         self.assertEqual(r.returncode, 0, r.stderr)
         snap = json.loads(r.stdout)
         self.assertTrue(snap["ok"])
-        self.assertEqual(set(snap), {"ok", "repo", "config", "tasks", "run", "last",
+        self.assertEqual(set(snap), {"ok", "repo", "version", "config", "tasks", "run", "last",
                                      "log", "login", "storage", "attention", "now"})
+        # 临时仓库里没有插件 package.json，版本就该老实说 unknown，不能编一个。
+        self.assertEqual(snap["version"], "unknown")
         self.assertEqual(len(snap["tasks"]), 18)
         self.assertEqual(snap["tasks"][5]["id"], "divergent")
         self.assertFalse(snap["run"]["running"])

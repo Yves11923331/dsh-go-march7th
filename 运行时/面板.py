@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from m7a import config as confmod  # noqa: E402
-from m7a import locks, logs, paths, state, tasks  # noqa: E402
+from m7a import locks, logs, paths, state, tasks, version  # noqa: E402
 
 
 def _paths(p: paths.Paths | None = None) -> paths.Paths:
@@ -106,6 +106,8 @@ def 快照(p: paths.Paths | None = None) -> dict:
     return {
         "ok": True,
         "repo": str(paths_.repo),
+        # 版本从 package.json 读，面板和 npm 包永远指向同一版（排障第一条）。
+        "version": version.describe(paths_.repo),
         "config": {"ok": not missing, "missing": missing, "warnings": warnings},
         "tasks": tasks.as_json(),
         "run": 运行信息(probe, task_state),
