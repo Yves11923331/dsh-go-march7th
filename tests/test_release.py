@@ -36,18 +36,23 @@ class ReleaseAssetsTest(unittest.TestCase):
         脚本 = (REPO / "发版.sh").read_text(encoding="utf-8")
         self.assertIn('[ "$BRANCH" = main ]', 脚本)
 
-    def test_shell_uses_ascii_identifiers(self):
-        """bash 不认中文标识符：`包名=xxx` 会被当成命令，脚本一跑就 127。
+    def test_shell_and_workflows_use_ascii_identifiers(self):
+        """bash 不认中文标识符：`包名=xxx` 会被当成命令，一跑就 127。
 
-        这条是真踩过的坑（干跑第一次就炸），所以用测试钉住，别再写回去。
+        真踩过两次：发版.sh 干跑一次就炸；workflow 里 `标题=` 让 GitHub 判失败。
+        所以拿测试钉住所有 shell 脚本和 workflow 里的 run 块，别再写回去。
         """
         import re
-        脚本 = (REPO / "发版.sh").read_text(encoding="utf-8")
-        # 只看 shell 部分：heredoc 里的 Python 是允许中文变量名的
-        代码 = re.sub(r"<<'PY'.*?\nPY\n", "", 脚本, flags=re.S)
-        坏的 = [l for l in 代码.splitlines()
-               if re.match(r"^\s*[^\x00-\x7F][^=()]*=", l)]
-        self.assertEqual(坏的, [], f"这些行在用中文变量名：{坏的}")
+        坏的: list[str] = []
+        文件 = sorted(REPO.glob("*.sh")) + sorted((REPO / ".github/workflows").glob("*.yml"))
+        for 路径 in 文件:
+            文本 = 路径.read_text(encoding="utf-8")
+            # heredoc 里的 Python 允许中文变量名，先剔掉
+            代码 = re.sub(r"<<'PY'.*?\nPY\n", "", 文本, flags=re.S)
+            for 行号, 行 in enumerate(代码.splitlines(), 1):
+                if re.match(r"^\s*[^\x00-\x7F][^=:()]*=", 行):
+                    坏的.append(f"{路径.name}:{行号}: {行.strip()}")
+        self.assertEqual(坏的, [], f"这些行在用中文变量名：\n" + "\n".join(坏的))
 
 
 if __name__ == "__main__":

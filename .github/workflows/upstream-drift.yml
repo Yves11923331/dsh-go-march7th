@@ -37,15 +37,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          标题="上游变化：小助手或依赖有新版本"
+          TITLE="上游变化：小助手或依赖有新版本"
           gh label create upstream --description "上游小助手或依赖版本变化" --color FBCA04 2>/dev/null || true
           python3 运行时/查上游.py --正文 /tmp/drift.json > /tmp/正文.md
           cat /tmp/正文.md
-          编号=$(gh issue list --label upstream --state open --search "上游变化 in:title" \
+          NUM=$(gh issue list --label upstream --state open --search "上游变化 in:title" \
             --json number -q '.[0].number' || true)
-          if [ -n "${编号:-}" ]; then
-            echo "已有 #$编号，追加评论"
-            gh issue comment "$编号" --body-file /tmp/正文.md
+          if [ -n "${NUM:-}" ]; then
+            echo "已有 #$NUM，追加评论"
+            gh issue comment "$NUM" --body-file /tmp/正文.md
           else
-            gh issue create --title "$标题" --label upstream --body-file /tmp/正文.md
+            gh issue create --title "$TITLE" --label upstream --body-file /tmp/正文.md
           fi
