@@ -54,4 +54,4 @@ body:
     attributes:
       label: 其它
       options:
-        - label: 同意把这条记录汇总进 故障预案.md / 文档
+        - label: 同意把这条记录汇总进 出问题怎么办.md / 文档

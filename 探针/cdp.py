@@ -9,7 +9,7 @@
   python3 探针/cdp.py keys 'Esc'
 
 端口默认 9222（预热用），小助手接管时可能退到 9223，用 CDP_PORT 指定。
-人工点图取坐标的用途与声明见 人工验证.md。
+人工点图取坐标的用途与声明见 真机怎么验证.md。
 """
 import base64
 import json
