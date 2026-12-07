@@ -8,11 +8,11 @@ import {
 import { homedir } from 'node:os'
 import path from 'node:path'
 
-export const PLUGIN_ROOT = path.resolve(import.meta.dirname, '..')
+const PLUGIN_ROOT = path.resolve(import.meta.dirname, '..')
 export const RUNS = path.join(PLUGIN_ROOT, 'runs')
-export const TASKS_FILE = path.join(RUNS, 'tasks.json')
+const TASKS_FILE = path.join(RUNS, 'tasks.json')
 /** 控制台访问码落盘（0600）：控制台已在跑时，插件还要能重建带码的登录页地址。 */
-export const CONSOLE_TOKEN_FILE = path.join(RUNS, 'console.token')
+const CONSOLE_TOKEN_FILE = path.join(RUNS, 'console.token')
 
 const 仓库候选 = [
   () => process.env.M7A_DIR,
@@ -95,7 +95,7 @@ export function run(cmd, args, { cwd, timeout = 15000, signal, env } = {}) {
   })
 }
 
-export function readJson(file, fallback = null) {
+function readJson(file, fallback = null) {
   try {
     return JSON.parse(readFileSync(file, 'utf8'))
   } catch {
@@ -103,7 +103,7 @@ export function readJson(file, fallback = null) {
   }
 }
 
-export function writeJson(file, value) {
+function writeJson(file, value) {
   try {
     mkdirSync(path.dirname(file), { recursive: true })
     const tmp = `${file}.tmp`
@@ -116,7 +116,7 @@ export function writeJson(file, value) {
 }
 
 /** 访问码只让本用户读；控制台已在跑时，登录页地址靠它重建。 */
-export function writeConsoleToken(token) {
+function writeConsoleToken(token) {
   try {
     mkdirSync(RUNS, { recursive: true })
     writeFileSync(CONSOLE_TOKEN_FILE, String(token), { mode: 0o600 })
@@ -135,7 +135,7 @@ export function readConsoleToken() {
   }
 }
 
-export function clearConsoleToken() {
+function clearConsoleToken() {
   try {
     unlinkSync(CONSOLE_TOKEN_FILE)
   } catch {
@@ -247,7 +247,7 @@ export function launchConsole({ repo, py, logPath, token }) {
 }
 
 /** 只留最近 10 份外壳日志，多的真删掉——以前是清空成 0 字节，目录里越堆越多。 */
-export function pruneLogs() {
+function pruneLogs() {
   try {
     const files = readdirSync(RUNS)
       .filter((n) => n.endsWith('.log'))
@@ -266,7 +266,7 @@ export function pruneLogs() {
 }
 
 /** 网页控制台（控制台.py）的进程；重复点「开控制台」不该再起一个。 */
-export function consolePids() {
+function consolePids() {
   const hits = []
   try {
     for (const name of readdirSync('/proc')) {
