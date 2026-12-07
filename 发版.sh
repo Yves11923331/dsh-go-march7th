@@ -209,17 +209,20 @@ import json, sys, time, urllib.error, urllib.request
 地址 = f"{公示}/{包名}"
 数据 = None
 最后错误 = ""
+# 要等到**这个版本**出现在 packument 里，而不是「第一次请求成功」就停：
+# npm 审核期间先返回的是旧元数据，那时读 dist-tags 只会得到上一版。
 for _ in range(40):
     try:
-        数据 = json.loads(urllib.request.urlopen(地址, timeout=20).read())
-        break
+        d = json.loads(urllib.request.urlopen(地址, timeout=20).read())
+        if 版本 in d.get("versions", {}):
+            数据 = d
+            break
+        最后错误 = f"元数据里还没有 {版本}"
     except (urllib.error.URLError, OSError, ValueError) as e:
         最后错误 = f"{type(e).__name__}: {e}"
-        time.sleep(15)
+    time.sleep(15)
 if not 数据:
-    sys.exit(f"读不到 npm 元数据：{最后错误}")
-if 版本 not in 数据.get("versions", {}):
-    sys.exit(f"npm 上还没有 {包名}@{版本}（发布可能仍在处理，稍后手动核对）")
+    sys.exit(f"npm 上还没有 {包名}@{版本}（{最后错误}）；发布可能仍在处理，稍后手动核对")
 信息 = 数据["versions"][版本]
 标签 = 数据.get("dist-tags", {})
 print(f"  · 版本已上线，gitHead {str(信息.get('gitHead', ''))[:7]}")
