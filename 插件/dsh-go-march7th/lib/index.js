@@ -726,9 +726,11 @@ export function apply(ctx) {
               }
               if (!起来了) return { toast: 截(w.startSlow, 40) }
               // 延迟结果只能带 insert/copy/toast/patch；不返回 refresh。
+              // 新建的对话不一定自动聚焦：指令同时放输入框和剪贴板，切过去粘一下就能发。
               try {
                 await 开陪跑对话(hostCtx, r.task.name)
-                return { insert: 陪跑对话指令(r.task.name), toast: 截(w.aiRunReady, 40) }
+                const 指令 = 陪跑对话指令(r.task.name)
+                return { insert: 指令, copy: 指令, toast: 截(w.aiRunReady, 40) }
               } catch (e) {
                 记陪跑日志(`新建对话失败：${e?.stack ?? e}`)
                 const why = String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 18)
