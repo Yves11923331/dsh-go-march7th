@@ -12,7 +12,6 @@
 每个条目给一串**候选路径**，存在哪个用哪个，缺了会警告——以前写死单一路径，
 Chrome 换版本后静默少备份两项，备份看着「成功」其实不完整。
 """
-import os
 import shutil
 import sqlite3
 from pathlib import Path

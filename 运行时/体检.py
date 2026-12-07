@@ -162,7 +162,6 @@ def 选源地址(info_url: str, plat: str, cn: bool) -> str:
     """优先级：环境变量 > 测速缓存 > --cn 镜像 > 清单默认。"""
     缓存 = 缓存源().get("chromium")
     if 缓存:
-        文件名 = info_url.rsplit("/", 1)[-1]
         版本目录 = info_url.split("chrome-for-testing-public/", 1)[-1]
         if 版本目录 != info_url:
             return f"{缓存}/{版本目录}"
@@ -187,7 +186,7 @@ def 下载(url, dest: Path):
     print(f"[修复] 下载 {dest.name} …", flush=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     import time as _time
-    开始 = 上次 = _time.time()
+    开始 = _time.time()
     with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
         总 = int(r.headers.get("Content-Length") or 0)
         已 = 0
@@ -201,7 +200,6 @@ def 下载(url, dest: Path):
                 现在 = _time.time()
                 速率 = (已 / 1048576) / max(现在 - 开始, 0.001)
                 print(f"  {已 / 1048576:.0f}/{总 / 1048576:.0f}MB  {速率:.1f}MB/s", flush=True)
-                上次 = 现在
     tmp.rename(dest)
     print(f"[修复] 下载完成 {dest}（{dest.stat().st_size / 1048576:.0f}MB）")
 

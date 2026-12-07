@@ -10,7 +10,6 @@
     python3 运行时/报告.py --行数 8    # 控制日志条数
 """
 import argparse
-import base64
 import json
 import os
 import re
@@ -29,13 +28,6 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # 值得报告的日志特征（别把整个日志倒出来）
 KEYS = ("ERROR", "WARNING", "当前界面", "切换到", "已领取", "暂无", "剩余时长",
         "排队", "进入云游戏", "开始「", "完成", "失败", "超时", "未识别")
-
-
-def sh(cmd):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
-    except Exception:
-        return ""
 
 
 def 浏览器活着():
@@ -70,7 +62,6 @@ def 任务在跑():
 
 def procs():
     """跑任务 / 浏览器 是否在跑。"""
-    out = sh(["ps", "-eo", "args"])
     return {
         "runner": 任务在跑(),
         "chrome": 浏览器活着(),
@@ -120,7 +111,7 @@ def shot(dest: Path):
         if data:
             dest.write_bytes(data)
             return True
-        print(f"截图失败：抓不到画面（CDP 连上了但 video 没内容，或浏览器刚启动）")
+        print("截图失败：抓不到画面（CDP 连上了但 video 没内容，或浏览器刚启动）")
     except Exception as e:
         print(f"截图失败：{type(e).__name__}: {e}")
     return False

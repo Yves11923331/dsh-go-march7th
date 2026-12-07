@@ -21,6 +21,7 @@
 import argparse
 import json
 import re
+import sys
 import time
 import urllib.parse
 from pathlib import Path
@@ -203,7 +204,7 @@ def 命令链接(args):
             json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     except OSError:
         pass
-    print("\n浏览器里确认一遍再点提交；截图要附就自己拖进去。AI 不代点。", file=__import__("sys").stderr)
+    print("\n浏览器里确认一遍再点提交；截图要附就自己拖进去。AI 不代点。", file=sys.stderr)
     return 0
 
 

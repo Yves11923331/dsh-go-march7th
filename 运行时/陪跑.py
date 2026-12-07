@@ -4,7 +4,7 @@
 为什么单独一个脚本：
   「AI 介入」分三层：这一层不含模型，只做确定性的事——每 N 秒读一次日志
   新增行、进程还在不在、9222 还通不通；命中已知特征就记一笔；只做白名单
-  里的机械动作（返回主界面 / 重开页面 / 重连），每样最多两次；判不了的
+  里的机械动作（返回主界面 / 重开页面），每样最多两次；判不了的
   写一份 求助-<id>.md，交给 AI 或人按 故障预案.md 处理。
 
   AI 不需要一直盯着：陪跑自己跑，只在需要判断时留一份简报。
@@ -21,7 +21,6 @@ import argparse
 import json
 import re
 import signal
-import sys
 import time
 from pathlib import Path
 
@@ -83,10 +82,19 @@ def 洗一行(line):
 
 
 def 取尾部(path, n=40):
+    """日志可能几十 MB，只读最后 64KB；第一行可能被截半，丢掉。"""
     try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+        p = Path(path)
+        size = p.stat().st_size
+        with p.open("rb") as fh:
+            if size > 64 * 1024:
+                fh.seek(size - 64 * 1024)
+            data = fh.read()
     except OSError:
         return "（日志读不到）"
+    lines = data.decode("utf-8", "replace").splitlines()
+    if size > 64 * 1024 and lines:
+        lines = lines[1:]
     return "\n".join(lines[-n:])
 
 
@@ -186,11 +194,12 @@ class 记录:
             pass
 
     def 收尾(self, 码=None):
+        # 先记「收尾」再写最终状态：加() 会把状态写成「观察中」，
+        # 反过来写会把「收工」又盖回去。
+        self.加("收尾", f"任务结束（退出码 {码}）" if 码 is not None else "任务结束")
         if not self.需介入:
             self._写状态("收工")
-        self.加("收尾", f"任务结束（退出码 {码}）" if 码 is not None else "任务结束")
         self.写结果(码)
-        self._写摘要()
 
     def 写结果(self, 码):
         try:
@@ -268,12 +277,6 @@ def 自愈(记录器, 动作, ws):
     """白名单里的机械动作。返回 (成功, 说明)。"""
     if 记录器.自愈.count(动作) >= 最多自愈:
         return False, "同一动作已试满"
-    if 动作 == "重连":
-        ws = ws or 连页面()
-        if ws:
-            记录器.自愈.append(动作)
-            return True, "已重连 9222"
-        return False, "连不上 9222"
     if 动作 == "返回主界面":
         # 云游戏画面 16:9，返回主界面在底部中间（故障预案.md 里量过：960×540 的 480,490）。
         try:
@@ -299,6 +302,11 @@ def 自愈(记录器, 动作, ws):
     return False, "不认识的动作"
 
 
+def _收到停止(*_):
+    global 停止请求
+    停止请求 = True
+
+
 def main():
     ap = argparse.ArgumentParser(description="跟着一次运行，记录并做机械自愈")
     sub = ap.add_subparsers(dest="动作", required=True)
@@ -319,9 +327,8 @@ def main():
     print(f"陪跑开始：{任务.get('名')}（pid {任务.get('pid')}，"
           f"{'只观察' if args.只观察 else '可机械自愈'}）", flush=True)
 
-    global 停止请求
-    signal.signal(signal.SIGTERM, lambda *_: globals().__setitem__("停止请求", True))
-    signal.signal(signal.SIGINT, lambda *_: globals().__setitem__("停止请求", True))
+    signal.signal(signal.SIGTERM, _收到停止)
+    signal.signal(signal.SIGINT, _收到停止)
 
     日志 = 跟日志(任务.get("日志"))
     上次有输出 = time.time()
@@ -404,6 +411,11 @@ def 说状态():
         d = json.loads(状态文件.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         print("现在没有陪跑。")
+        return 0
+    # 收尾后状态就是「收工」；没等到收尾的，10 分钟没更新也算结束。
+    多久 = time.time() - (d.get("更新") or 0)
+    if d.get("状态") == "收工" or 多久 > 600:
+        print(f"上次陪跑已结束（{d.get('任务')}）。记录：{d.get('记录') or ''}")
         return 0
     跑了几分钟 = max(0, int((time.time() - (d.get("开始") or time.time())) // 60))
     print(f"{d.get('状态')}：{d.get('任务')}，{跑了几分钟} 分钟，"

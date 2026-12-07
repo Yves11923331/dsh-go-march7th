@@ -10,7 +10,6 @@
 """
 import os
 import pathlib
-import sys
 import tempfile
 
 
@@ -31,14 +30,15 @@ def 检查():
 
     # 2. memfd_create：/dev/shm 不可用时的替代路径（Android 上常被 SELinux/seccomp 挡）
     memfd = False
+    说明 = ""
     try:
         fd = os.memfd_create("dsh-check")
         os.close(fd)
         memfd = True
     except Exception as e:
-        说明 = f"{type(e).__name__}: {e}"
+        说明 = f"（{type(e).__name__}: {e}）"
     结果.append(("memfd_create 可用", memfd,
-                 "和 /dev/shm 至少要有一样，两个都没有就必定 SIGTRAP", True))
+                 "和 /dev/shm 至少要有一样，两个都没有就必定 SIGTRAP" + 说明, True))
 
     # 3. /tmp：加了 --disable-dev-shm-usage 后 Chrome 用它
     临时 = False

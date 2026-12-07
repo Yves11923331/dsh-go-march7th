@@ -17,9 +17,7 @@
 import http.server
 import os
 import pathlib
-import socket
 import sys
-import threading
 
 SHOT = os.environ.get("SHOT") or str(
     pathlib.Path(__file__).resolve().parent / "截图" / "当前.png")

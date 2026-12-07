@@ -92,7 +92,8 @@ def 动作_状态(_):
         if last.get("name"):
             尾巴 = f"；上次：{last['name']} 退出码 {last.get('code')}（{time.strftime('%m-%d %H:%M', time.localtime(last.get('at') or 0))}）"
         print(f"空闲{尾巴}")
-    print(f"关注点：{s.get('attention') or '无'}；登录态：{'有' if login.get('profile') else '没有'}"
+    登录 = "有" if login.get("profile") is True else ("没有" if login.get("profile") is False else "读不出来")
+    print(f"关注点：{s.get('attention') or '无'}；登录态：{登录}"
           f"；备份：{'有' if login.get('backup_exists') else '无'}")
     return 0
 

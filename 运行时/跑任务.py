@@ -673,26 +673,13 @@ def 停止虚拟显示(p):
 
 def 收掉m7a():
     """m7a 还活着就整组 SIGTERM，给 30 秒自己退（别硬杀，会丢 cookie）。"""
-    p = 子进程.get("m7a")
-    if not p or p.poll() is not None:
-        return
-    try:
-        os.killpg(p.pid, signal.SIGTERM)
-    except OSError:
-        return
-    for _ in range(60):
-        if p.poll() is not None:
-            return
-        time.sleep(0.5)
-    print("警告：小助手 30 秒没退出，硬杀可能丢登录态", flush=True)
-    try:
-        os.killpg(p.pid, signal.SIGKILL)
-    except OSError:
-        pass
+    礼貌结束(子进程.get("m7a"), "小助手")
 
 
 def 礼貌结束(p, 原因):
     """先 SIGTERM 整组，等 30 秒；还不退才硬杀（并明确警告）。"""
+    if not p or p.poll() is not None:
+        return
     print(f"== {原因}，正在停止 ==", flush=True)
     try:
         os.killpg(p.pid, signal.SIGTERM)

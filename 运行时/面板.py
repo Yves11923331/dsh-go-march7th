@@ -128,15 +128,22 @@ def 最新日志():
         return None
 
 
-def 读尾(log, 行数=60):
+def 读尾(log, 行数=60, 上限=256 * 1024):
+    """只读日志尾部：几十 MB 的日志也不整份读进来。"""
     if log is None:
         return []
     try:
-        with log.open(encoding="utf-8", errors="replace") as fh:
-            行 = [ln.rstrip("\n")[:200] for ln in fh]
+        with log.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - 上限))
+            data = fh.read()
     except OSError:
         return []
-    return [ln for ln in 行 if ln.strip()][-行数:]
+    行 = data.decode("utf-8", "replace").splitlines()
+    if size > 上限 and 行:
+        行 = 行[1:]                 # 第一行可能从中间截断
+    return [ln.rstrip("\r")[:200] for ln in 行 if ln.strip()][-行数:]
 
 
 def 关注点(尾行):
@@ -201,9 +208,9 @@ def 读任务状态():
 def 运行信息(锁, 状态):
     """在不在跑听 flock 的；pid / 名字只是补充，pid 对不上就不认名字。"""
     在跑 = 锁["running"]
-    pid = 锁["pid"] or (状态.get("pid") if 在跑 else None)
-    pid_对得上 = pid is None or 状态.get("pid") in (None, pid)
-    认 = 在跑 and bool(状态) and pid_对得上
+    pid = 锁["pid"]
+    # 锁里的 pid 读不出来时不拿状态文件的 pid 猜名字：那可能是上一次的。
+    认 = 在跑 and bool(状态) and pid is not None and 状态.get("pid") == pid
     return {
         "running": 在跑,
         "pid": pid,

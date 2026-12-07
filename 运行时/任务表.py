@@ -81,11 +81,7 @@ def 相近(参数):
     return difflib.get_close_matches(str(参数), 候选, n=3, cutoff=0.4)
 
 
-def 可跑():
-    return [t for t in 任务 if not t["锁"]]
-
-
-def 列表文本(带锁定=True):
+def 列表文本():
     out = []
     for t in 任务:
         mark = f"  ✗ {t['锁']}" if t["锁"] else ""

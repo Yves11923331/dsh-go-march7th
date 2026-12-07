@@ -62,7 +62,7 @@ def _running_tagged():
     """命令行里带本项目 TAG 的 chrome 进程。"""
     hits = []
     try:
-        pids = [p for p in __import__("os").listdir("/proc") if p.isdigit()]
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
     except OSError:
         return hits
     for pid in pids:
