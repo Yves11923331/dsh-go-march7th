@@ -169,7 +169,10 @@ def 拿锁():
 
 
 def 端口空闲(port):
+    """能不能 bind。必须开 SO_REUSEADDR：上一个 chrome 刚退时端口还在 TIME_WAIT，
+    以前会把这段时间误判成「被别的程序占着」，导致跑一次之后第二次起不来。"""
     s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         s.bind(("127.0.0.1", port))
         return True
@@ -195,9 +198,17 @@ def 带标签的浏览器():
 def 检查残留():
     hits = 带标签的浏览器()
     if hits:
-        raise 启动失败("还有一个浏览器开着（云游戏会话没释放）。\n"
-                       "先把上一个关掉再来，别强杀（会丢登录态）：\n"
-                       "  kill -TERM %s" % " ".join(hits))
+        # 上一个任务刚收尾时 chrome 可能还在退（最多等 30 秒），等它自己走，
+        # 别让用户刚跑完一次就再也起不来。
+        for _ in range(20):
+            time.sleep(0.5)
+            hits = 带标签的浏览器()
+            if not hits:
+                break
+        if hits:
+            raise 启动失败("还有一个浏览器开着（云游戏会话没释放）。\n"
+                           "先把上一个关掉再来，别强杀（会丢登录态）：\n"
+                           "  kill -TERM %s" % " ".join(hits))
     if not 端口空闲(DEBUG_PORT):
         raise 启动失败(f"调试端口 {DEBUG_PORT} 被别的程序占着，浏览器起不来。\n"
                        f"查是谁：ss -ltnp | grep {DEBUG_PORT}")

@@ -13,6 +13,7 @@ const WORDS = {
     aiRun: '开始运行 + AI 陪跑',
     aiRunReady: '已新开对话，指令在输入框，点发送',
     aiRunWhy: '新对话没开成：',
+    startSlow: '任务没起来，先看日志',
     records: '介入记录', recordsTitle: '介入记录',
     recordsHint: '最近 15 条。点一条在浏览器打开预填的 GitHub issue（已脱敏）；生成过提交链接的，可在「维护 → 清理 → C5」删掉。',
     recordsEmpty: '还没有记录。AI 陪跑碰到处理不了的问题时才会写。',
@@ -24,7 +25,7 @@ const WORDS = {
     logCopy: '复制全文', logCopied: '日志已复制',
     logOpen: '看全文（控制台）', logOpened: '已复制日志页地址，用浏览器打开看全文',
     repoUpstream: '外部依赖 · 三月七小助手', repoOurs: '本项目 · dsh-go-march7th',
-    repoNote: '上游与本项目均为 GPL-3.0；只做启动编排，不含上游代码。',
+    repoNote: '三月七小助手与本项目均为 GPL-3.0；只做启动编排，不含它的代码。',
     askAi: '不会用？在对话里问 AI，它会按仓库里的使用指南带你走。',
     loginGuideTitle: '初次登录 / 登录失效',
     loginGuideSub: '点一下把「带我登录」放进输入框，AI 逐步引导（每步需你确认）',
@@ -127,6 +128,7 @@ const WORDS = {
     aiRun: 'Run + AI copilot',
     aiRunReady: 'New chat opened; prompt in composer, send it',
     aiRunWhy: 'New chat failed: ',
+    startSlow: 'Task did not start; check the log',
     records: 'Incidents', recordsTitle: 'Incident records',
     recordsHint: 'Latest 15. Tap one to open a prefilled GitHub issue; already redacted, review before submitting.',
     recordsEmpty: 'No records yet. The copilot writes one only when it gets stuck.',
@@ -138,7 +140,7 @@ const WORDS = {
     logCopy: 'Copy all', logCopied: 'Log copied',
     logOpen: 'Full log (console)', logOpened: 'Copied log page URL; open it in a browser for the full log',
     repoUpstream: 'External · March7thAssistant', repoOurs: 'This repo · dsh-go-march7th',
-    repoNote: 'Upstream and this repo are GPL-3.0; orchestration only, no upstream code.',
+    repoNote: 'Both March7thAssistant and this repo are GPL-3.0; orchestration only, no code copied from it.',
     askAi: 'Not sure? Ask the AI in chat; it follows the repo usage guide.',
     loginGuideTitle: 'First login / lost session',
     loginGuideSub: 'Tap to put "Guide my login" in the composer; the AI walks you through, step by step.',
@@ -319,7 +321,7 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
     type: 'list',
     items: [{ title: w.loginGuideTitle, subtitle: w.loginGuideSub, action: 'login:guide' }],
   })
-  // 仓库声明：上游是别人写的，本项目只做启动编排。点一行去 GitHub。
+  // 仓库声明：三月七小助手是外部依赖，本项目只做启动编排。点一行去 GitHub。
   children.push({
     type: 'list',
     items: [

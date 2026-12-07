@@ -36,7 +36,7 @@ const CONSOLE_URL = 'http://127.0.0.1:8099/'
 let 控制台期望 = null
 let 控制台期望到 = 0
 let 控制台启动中 = false
-/** 两个仓库：上游是三月七小助手，本项目只做启动编排。 */
+/** 两个仓库：三月七小助手是外部依赖，本项目只做启动编排。 */
 const REPO_UPSTREAM = 'https://github.com/moesnow/March7thAssistant'
 const REPO_OURS = 'https://github.com/Yves11923331/dsh-go-march7th'
 
@@ -702,8 +702,20 @@ export function apply(ctx) {
           return {
             pending: { label: 截(w.checking, 16), timeoutMs: 20_000 },
             result: async () => {
+              // 点按钮时没读到锁，不代表一定空闲：控制台刚起的任务可能正在写锁。
+              // 这里再读一次，读到就按「停止」处理——别把停止变成「新开一个对话」。
+              const late = readLockPid(repo.dir)
+              if (late) return 停任务(late, w)
               const r = await 真开跑(scope, event)
               if (!r.ok) return { toast: r.toast }
+              // 起进程成功 ≠ 任务真起来了（可能被锁/端口挡住）。等锁写进来再开对话，
+              // 免得任务没跑起来却新开一个空对话。
+              let 起来了 = false
+              for (let i = 0; i < 10; i += 1) {
+                await new Promise((ok) => setTimeout(ok, 200))
+                if (readLockPid(repo.dir)) { 起来了 = true; break }
+              }
+              if (!起来了) return { toast: 截(w.startSlow, 40) }
               // 延迟结果只能带 insert/copy/toast/patch；不返回 refresh。
               try {
                 await 开陪跑对话(hostCtx, r.task.name)
