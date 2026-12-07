@@ -112,7 +112,25 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn('<pre id="term">', page)
         self.assertIn("/app.js", page)
         self.assertIn("差分宇宙", page)
+        self.assertIn('id="fsBtn"', page)       # 全屏入口
         self.assertNotIn(TOKEN, page)          # 访问码不回显进页面
+
+    def test_stage_is_16_9_and_touch_safe(self):
+        """画面舞台必须严格 16:9（否则看起来被压扁），且介入时不吃页面滚动。"""
+        status, ctype, css = self.get("/app.css")
+        self.assertEqual(status, 200)
+        self.assertIn("text/css", ctype)
+        body = css.decode("utf-8")
+        self.assertIn("aspect-ratio:16/9", body)
+        self.assertIn("object-fit:contain", body)
+        self.assertIn("touch-action:none", body)
+        self.assertIn("#screen:fullscreen", body)
+
+        status, _ctype, js = self.get("/app.js")
+        self.assertEqual(status, 200)
+        script = js.decode("utf-8")
+        self.assertIn("function fitScreen", script)
+        self.assertIn("requestFullscreen", script)
 
     def test_home_without_token_is_refused(self):
         status, _ctype, body = self.get("/", token=None)

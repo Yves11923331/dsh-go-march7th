@@ -13,7 +13,7 @@ function applyView(v){
   cur=v;
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));
   document.querySelectorAll('.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));
-  if(v==='view') startScreen();
+  if(v==='view'){ startScreen(); requestAnimationFrame(fitScreen); }
   else { if(screenOn) stopScreen(); if(v!=='login') hideQr(); }
   if(v==='login') pollLogin();
 }
@@ -237,15 +237,49 @@ document.getElementById('tapimg').addEventListener('click', async ev=>{
 
 // —— 画面（MJPEG 推流） ——
 let screenOn=false;
+
+// 舞台始终按 16:9 精确算：可用宽、可用高、上限 1200 三者取小。
+// 只设 width:100% + max-height 会把盒子拉得比 16:9 更扁，游戏画面看起来就被压扁。
+function fitScreen(){
+  const view=document.getElementById('v-view'), screen=document.getElementById('screen');
+  if(!view || !screen || !view.classList.contains('on') || document.fullscreenElement) return;
+  let used=0, n=0;
+  for(const el of view.children){
+    if(el===screen) continue;
+    const h=el.getBoundingClientRect().height;
+    if(h>0){ used+=h; n+=1; }
+  }
+  const gap=8*(Math.max(0,n-1))+12;
+  const availW=Math.max(240, view.clientWidth-6);
+  const availH=Math.max(150, view.clientHeight-used-gap);
+  const w=Math.min(availW, availH*16/9, 1200);
+  screen.style.width=Math.round(w)+'px';
+  screen.style.height=Math.round(w*9/16)+'px';
+}
+function toggleFullscreen(){
+  const el=document.getElementById('screen');
+  if(document.fullscreenElement){ document.exitFullscreen?.(); return; }
+  const p=el.requestFullscreen?.() || el.webkitRequestFullscreen?.();
+  if(p && p.then) p.then(()=>{ try{ screen.orientation?.lock?.('landscape'); }catch(e){} }).catch(()=>{});
+}
+document.addEventListener('fullscreenchange', ()=>{
+  if(!document.fullscreenElement){ try{ screen.orientation?.unlock?.(); }catch(e){} }
+  setTimeout(fitScreen,60);
+});
+window.addEventListener('resize', ()=>{ if(cur==='view') fitScreen(); });
+window.addEventListener('orientationchange', ()=>setTimeout(fitScreen,120));
+
 function startScreen(){
   hideQr();
   if(screenOn && screenImg) return; screenOn=true;
   const box=document.getElementById('screen');
   const img=new Image(); screenImg=img;
-  img.onload=()=>{ if(screenImg!==img) return; box.innerHTML=''; box.appendChild(img); };
+  img.onload=()=>{ if(screenImg!==img) return; box.innerHTML=''; box.appendChild(img); fitScreen(); };
   img.onerror=()=>{ if(screenImg!==img) return;
     setTimeout(()=>{ if(screenImg===img) img.src='/frame?_' + Date.now(); }, 2000); };
-  img.src='/frame?_'+Date.now();
+  // 按舞台 CSS 像素取帧：手机不至于过小，桌面也不至于糊成一片；上限 1280。
+  const 目标宽=Math.min(1280, Math.max(960, Math.round((window.devicePixelRatio||1)*(box.clientWidth||960))));
+  img.src='/frame?w='+目标宽+'&_'+Date.now();
 }
 
 // —— 主动介入：点/长按/拖动画面 = 操作游戏；ESC/回车/空格 = 按键 ——
@@ -272,10 +306,13 @@ function 画面比例(ev){
 }
 let 按下=null;
 const 画布=document.getElementById('screen');
+画布.addEventListener('contextmenu', ev=>{ if(actOn) ev.preventDefault(); });
 画布.addEventListener('pointerdown', ev=>{
   if(!actOn) return;
-  if(!画面比例(ev)) return;
-  按下={p:画面比例(ev), x:ev.clientX, y:ev.clientY, t:Date.now()};
+  if(ev.pointerType==='mouse' && ev.button!==0) return;
+  const p=画面比例(ev);
+  if(!p || p.fx<0 || p.fx>1 || p.fy<0 || p.fy>1) return;
+  按下={p, x:ev.clientX, y:ev.clientY, t:Date.now()};
   画布.setPointerCapture?.(ev.pointerId);
   ev.preventDefault();
 });
@@ -290,6 +327,7 @@ const 画布=document.getElementById('screen');
   let 说明='点';
   if(位移>10){ body.toFx=p.fx; body.toFy=p.fy; 说明='拖动'; }
   else if(按住>450){ body.hold=按住; 说明='长按'; }
+  ev.preventDefault();
   try{
     const res=await postJSON('/screen/click', body);
     if(!res || res.ok!==true) throw new Error('浏览器没响应');

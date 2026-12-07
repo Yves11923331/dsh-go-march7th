@@ -63,12 +63,20 @@ li.disabled .tname,li.disabled .tmeta{color:var(--muted);opacity:.6}
 .info{color:var(--info)}.dim{color:var(--muted)}
 #v-view{align-items:center}
 #v-view .view-title{font-size:13px;color:var(--muted);padding:2px 2px 8px}
-#screen{position:relative;width:100%;max-width:1000px;aspect-ratio:16/9;
-  max-height:max(200px,calc(100vh - 230px));background:var(--term);border:1px solid var(--line);
-  border-radius:12px;overflow:hidden;line-height:0;display:grid;place-items:center;
-  margin:0 auto;box-shadow:0 10px 30px rgba(0,0,0,.16)}
-#screen img{width:100%;height:100%;object-fit:contain;display:block}
+/* 16:9 舞台：宽高由 fitScreen() 按“可用宽 / 可用高”取小值后精确算，
+   不再用 width:100% + max-height（那会把容器拉成比 16:9 更扁，画面像被压扁）。 */
+#screen{position:relative;width:100%;max-width:1200px;aspect-ratio:16/9;
+  background:var(--term);border:1px solid var(--line);border-radius:12px;overflow:hidden;
+  line-height:0;display:grid;place-items:center;margin:0 auto;
+  box-shadow:0 10px 30px rgba(0,0,0,.16);
+  touch-action:manipulation;user-select:none;-webkit-user-select:none;
+  -webkit-touch-callout:none}
+#screen img{width:100%;height:100%;object-fit:contain;display:block;
+  pointer-events:none;-webkit-user-drag:none;user-select:none}
 #screen .hint{line-height:1.5;color:var(--muted)}
+/* 手机/平板全屏：舞台铺满，图片仍然 contain，不拉伸 */
+#screen:fullscreen{width:100vw!important;height:100dvh!important;max-width:none;max-height:none;
+  aspect-ratio:auto;border:0;border-radius:0;background:#000}
 
 .vkeys{display:flex;gap:6px;margin-top:8px}
 .vkey{flex:1;height:34px;border-radius:9px;border:1px solid var(--line);
@@ -89,13 +97,12 @@ li.disabled .tname,li.disabled .tmeta{color:var(--muted);opacity:.6}
 .vact.on{background:color-mix(in srgb,var(--warn) 18%,var(--panel));
   border-color:color-mix(in srgb,var(--warn) 55%,var(--line));color:var(--warn);font-weight:600}
 #screen.act{cursor:crosshair;border-color:color-mix(in srgb,var(--warn) 60%,var(--line));
-  box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 18%,transparent)}
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 18%,transparent);
+  touch-action:none}
 .ripple{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;
   border:2px solid var(--warn);pointer-events:none;animation:rip .6s ease-out forwards}
 @keyframes rip{from{opacity:.9;transform:scale(.4)}to{opacity:0;transform:scale(1.6)}}
-@media (min-width:640px){
-  #screen{max-height:max(240px,calc(100vh - 210px))}
-}
+
 .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block}
 .hint{color:var(--muted);font-size:13px;text-align:center;padding:20px}
 .small{font-size:12px}

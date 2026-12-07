@@ -477,7 +477,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 self._send(503, b"", "image/png")
         elif path == "/frame":
-            self._stream()
+            self._stream(q)
         elif path == "/frame.jpg":
             data = one_frame()
             if not data:
@@ -515,8 +515,16 @@ class Handler(BaseHTTPRequestHandler):
         s["verdict"] = verdict
         self._send(200, json.dumps(s, ensure_ascii=False))
 
-    def _stream(self):
-        """MJPEG：浏览器当视频渲染，比 img 定时刷新顺滑。"""
+    def _stream(self, q=None):
+        """MJPEG：浏览器当视频渲染，比 img 定时刷新顺滑。
+
+        `?w=` 控制帧宽（480~1600，默认 960）：手机取小省流量，桌面/全屏取大更清楚。
+        """
+        try:
+            帧宽 = int((q or {}).get("w", ["960"])[0])
+        except (TypeError, ValueError):
+            帧宽 = 960
+        帧宽 = max(480, min(1600, 帧宽))
         ws = cdp.connect()
         if not ws:
             return self._send(503, "游戏没开", "text/plain; charset=utf-8")
@@ -526,7 +534,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             while True:
-                data = ws.screenshot_jpeg(quality=55, max_width=960)
+                data = ws.screenshot_jpeg(quality=55, max_width=帧宽)
                 if data is None:      # 连接断了，重新连一次
                     try:
                         ws.close()
