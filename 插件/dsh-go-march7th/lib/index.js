@@ -136,9 +136,10 @@ async function 控制台数据(scope, caps) {
   // 只在这一轮确实按失败提示时接上；超时、中断、待登录都不算识别失败。
   const 低功耗提示 = !低功耗 ? '' : (s.hintKind === 'fail' ? w.powerFail : w.powerAside)
   const 陪跑 = 读陪跑(repo)
+  // 需介入时这句是状态补充：提示语那一行已经说了「AI 陪跑」，这里不再重复前缀。
   const copilotText = !陪跑 ? '' : (陪跑.状态 === '需介入'
-    ? `${w.ai}：${w.copilotHelp}（事件 ${陪跑.事件 ?? 0} 条，自愈 ${陪跑.自愈 ?? 0} 次）`
-    : `${w.ai}：${w.copilotOn}（事件 ${陪跑.事件 ?? 0} 条）`)
+    ? `${w.copilotHelp}（${w.copilotEvents(陪跑.事件 ?? 0)}，${w.copilotHeals(陪跑.自愈 ?? 0)}）`
+    : `${w.ai}：${w.copilotOn}（${w.copilotEvents(陪跑.事件 ?? 0)}）`)
   // 刚点下去、状态还没跟上的那一小段，也要让按钮跟上：启动中算在跑，收尾中算已停。
   const { 启动中, 收尾中: 收尾 } = 过渡态()
   const 收尾中 = s.running && 收尾
@@ -151,7 +152,8 @@ async function 控制台数据(scope, caps) {
     // 开始 / 停止是同一个按钮：标签跟着「有没有锁」走，不用记两个键。
     ...按钮字段(w, 显示在跑, s.mins),
     copilotText,
-    hintText: [陪跑?.状态 === '需介入' ? w.hintHelp : '', s.hintText,
+    // s.hintText 在陪跑需介入时已经是 w.hintHelp，这里不能再拼一次。
+    hintText: [s.hintText,
       收尾中 ? w.stopping : '', s.running ? '' : 低功耗提示,
       copilotText].filter(Boolean).join(' '),
     selectedLabel: t ? `${w.picked}${t.no} ${t.name}（${t.time}）` : w.pick,
