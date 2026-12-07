@@ -13,6 +13,9 @@ const WORDS = {
     aiSub: '让 AI 跟着这次运行：脚本解决不了的问题由它判断、记录、按预案处理',
     aiNotRunning: '先开始一个任务，再点 AI 陪跑',
     aiPromptReady: '陪跑指令已放进输入框，点发送',
+    aiRun: '开始运行 + AI 陪跑',
+    aiRunStarted: (n) => `已开始 ${n}，新对话里已交给 AI 陪跑`,
+    aiRunFallback: '任务已开始；新对话没开成，指令已放进输入框',
     records: '介入记录', recordsTitle: '介入记录',
     recordsHint: '最近 15 条。点一条在浏览器打开预填的 GitHub issue；已脱敏，提交前你自己再看一眼。',
     recordsEmpty: '还没有记录。AI 陪跑碰到处理不了的问题时才会写。',
@@ -124,6 +127,9 @@ const WORDS = {
     aiSub: 'Let the AI follow this run: judge, record and fix what the script cannot',
     aiNotRunning: 'Start a task first, then tap AI copilot',
     aiPromptReady: 'Copilot prompt placed in composer; send it',
+    aiRun: 'Run + AI copilot',
+    aiRunStarted: (n) => `Started ${n}; a new copilot chat is ready`,
+    aiRunFallback: 'Task started; could not open the chat, prompt placed in composer',
     records: 'Incidents', recordsTitle: 'Incident records',
     recordsHint: 'Latest 15. Tap one to open a prefilled GitHub issue; already redacted, review before submitting.',
     recordsEmpty: 'No records yet. The copilot writes one only when it gets stuck.',
@@ -292,10 +298,10 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
       { label: w.maint, action: 'maint' },
     ],
   })
-  // AI 陪跑：不自己起模型，只把一段固定指令放进输入框（和「带我登录」同一条路）。
+  // 开始运行 + AI 陪跑：和上面的开始/停止同样的开关逻辑，空闲时起任务并新开一个低推理对话。
   children.push({
-    type: 'list',
-    items: [{ title: w.aiTitle, subtitle: w.aiSub, action: 'ai:copilot' }],
+    type: 'actions',
+    items: [{ label: w.aiRun, action: 'run:aiCopilot', icon: 'sparkle' }],
   })
   children.push({
     type: 'actions',

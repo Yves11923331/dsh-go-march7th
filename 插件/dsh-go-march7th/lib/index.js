@@ -219,6 +219,39 @@ function 记录行() {
 }
 
 /** 开始一个任务：合并按钮和原来的「开始」共用这一段，避免两套检查走偏。 */
+/** 真正起任务：普通开始和「开始+AI陪跑」共用这一段，检查只有一套。 */
+async function 真开跑(scope, event) {
+  const w = 语言(event)
+  const repo = findRepo()
+  if (!repo) return { ok: false, toast: 截(w.noRepoShort, 40) }
+  if (Date.now() - 点过开始 < 启动窗口) return { ok: false, toast: 截(w.busy, 40) }
+  const t = 任务(picked.get(键(scope)))
+  if (!t) return { ok: false, toast: 截(w.pickFirst, 40) }
+  if (t.lock) return { ok: false, toast: 截(`${w.locked}: ${t.lock}`, 40) }
+  // 先占住：pending 走 async，双击的第二下不该也进检查流程。
+  点过开始 = Date.now()
+  // 起进程前问一次 flock：网页控制台那边起的任务这里也要拦住。
+  const snap = await 快照(true)
+  if (snap?.run?.running) {
+    点过开始 = 0
+    return { ok: false, toast: 截(w.busy, 40) }
+  }
+  const d = new Date()
+  const stamp = `${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+    + `-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
+  const logPath = path.join(RUNS, `${stamp}-${t.no}-${t.id}.log`)
+  try {
+    launchTask({ repo: repo.dir, py: repo.py, task: t, logPath })
+    记启动(t)
+  } catch (e) {
+    点过开始 = 0
+    return { ok: false, toast: 截(`${w.startFail} ${e?.message ?? e}`, 40) }
+  }
+  作废()
+  唤醒()
+  return { ok: true, task: t }
+}
+
 function 开跑(scope, event) {
   const w = 语言(event)
   const repo = findRepo()
@@ -227,33 +260,52 @@ function 开跑(scope, event) {
   const t = 任务(picked.get(键(scope)))
   if (!t) return { toast: 截(w.pickFirst, 40) }
   if (t.lock) return { toast: 截(`${w.locked}: ${t.lock}`, 40) }
-  // 先占住：pending 走 async，双击的第二下不该也进检查流程。
-  点过开始 = Date.now()
   return {
     pending: { label: 截(w.checking, 16), timeoutMs: 15_000 },
     result: async () => {
-      // 起进程前问一次 flock：网页控制台那边起的任务这里也要拦住。
-      const snap = await 快照(true)
-      if (snap?.run?.running) {
-        点过开始 = 0
-        return { toast: 截(w.busy, 40) }
-      }
-      const d = new Date()
-      const stamp = `${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
-        + `-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
-      const logPath = path.join(RUNS, `${stamp}-${t.no}-${t.id}.log`)
-      try {
-        launchTask({ repo: repo.dir, py: repo.py, task: t, logPath })
-        记启动(t)
-      } catch (e) {
-        点过开始 = 0
-        return { toast: 截(`${w.startFail} ${e?.message ?? e}`, 40) }
-      }
-      作废()
-      唤醒()
-      return { toast: 截(w.started(t.name), 40) }
+      const r = await 真开跑(scope, event)
+      return r.ok ? { toast: 截(w.started(r.task.name), 40) } : { toast: r.toast }
     },
   }
+}
+
+/** 新对话的第一句话：流程、边界、记录都写死，别让新会话自己发挥。 */
+function 陪跑对话指令(任务名) {
+  return [
+    `三月七「开始运行 + AI 陪跑」：任务「${任务名}」已经由面板起来了。你的职责是跟着它，处理脚本处理不了的问题。`,
+    '1. 先 `python3 运行时/面板.py` 确认在跑；后台起 `python3 运行时/陪跑.py attach`，每 2 分钟看一次它的输出。',
+    '2. 它写 `私人/介入记录/求助-*.md` 时，读简报 + `故障预案.md` 判断；要动状态先问用户拿原话，再走 `python3 运行时/操作.py <动作> --同意 "<原话>"`。',
+    '3. 每次自愈或人工介入处理完，用 `python3 运行时/介入.py 记 <id> "<看到什么、做了什么、结果>"` 写回记录——这就是以后能上传的那一条。',
+    '4. 要提到 GitHub：`python3 运行时/介入.py 链接 <id>`（已脱敏），**提交由用户在浏览器点**，你不要自己开链接。',
+    '5. 不点同意/协议/支付、不扫码、不 kill -9；任务结束就收工，把结果用一句人话汇报给用户。',
+  ].join('\n')
+}
+
+/** 新建一个对话并把它交给陪跑：低推理、第一条消息就是上面的指令。
+ *  宿主没有这些服务时抛错，调用方退回「插进输入框」。 */
+async function 开陪跑对话(ctx, 提示词) {
+  const repo = findRepo()
+  if (!ctx?.workspaceRegistry?.create || !ctx?.sessionController?.create) {
+    throw new Error('宿主不支持新会话')
+  }
+  const ws = await ctx.workspaceRegistry.create(repo.dir)
+  const created = await ctx.sessionController.create({ workspaceId: ws.id })
+  const found = await ctx.sessionController.resolveAgent(created.sessionId)
+  const agent = found?.agent
+  if (!agent) throw new Error('新会话没起来')
+  // 推理调到低；provider / model 跟随当前默认，读不到就用工作区这套。
+  let base = {}
+  try { base = ctx.agentDefaultModel?.currentSelection?.() ?? {} } catch { base = {} }
+  try {
+    agent.model?.select?.({
+      provider: base.provider ?? 'deepseek-official',
+      model: base.model ?? 'deepseek-flash',
+      reasoningEffort: 'low',
+    })
+  } catch { /* 选不了就按默认强度跑，不影响陪跑本身 */ }
+  agent.followup({ content: [{ type: 'text', text: 提示词 }], source: { kind: 'user' } })
+  try { await ctx.sessions?.flush?.(agent.session) } catch { /* 落盘失败不影响这一轮 */ }
+  return created.sessionId
 }
 
 /** 陪跑指令：插件叫不醒模型，所以把固定流程写死成一句话交给对话里的 AI。 */
@@ -367,14 +419,6 @@ export function apply(ctx) {
       },
       maint: () => ({ open: 'panel:maint' }),
       records: () => ({ open: 'panel:records' }),
-      // AI 陪跑：只在有锁时给指令；没有在跑的任务，先说清楚。
-      'ai:copilot': (scope, event) => {
-        const w = 语言(event)
-        const repo = findRepo()
-        if (!repo) return { toast: 截(w.noRepoShort, 40) }
-        if (!readLockPid(repo.dir)) return { toast: 截(w.aiNotRunning, 40) }
-        return { insert: 陪跑指令(), toast: 截(w.aiPromptReady, 40) }
-      },
       // 网页控制台开关：没开就起服务并把地址复制到剪贴板（桥只允许 https，
       // 本地 http 打不开浏览器）；已经在跑就再点一下关掉，不用记两个按钮。
       'console:toggle': (scope, event) => {
@@ -588,6 +632,44 @@ export function apply(ctx) {
             return { toast: 截(w.stopping, 40), refresh: true }
           }
           return 开跑(scope, event)
+        },
+        // 开始运行 + AI 陪跑：同一个开关逻辑（在跑就是停），空闲时起任务并新开一个低推理对话。
+        'run:aiCopilot': (scope, event) => {
+          const w = 语言(event)
+          const repo = findRepo()
+          if (!repo) return { toast: 截(w.noRepoShort, 40) }
+          const pid = readLockPid(repo.dir)
+          if (pid) {
+            try {
+              process.kill(pid, 'SIGTERM')
+            } catch {
+              return { toast: 截(w.stopFail, 40) }
+            }
+            作废()
+            唤醒()
+            return { toast: 截(w.stopping, 40), refresh: true }
+          }
+          if (Date.now() - 点过开始 < 启动窗口) return { toast: 截(w.busy, 40) }
+          const t = 任务(picked.get(键(scope)))
+          if (!t) return { toast: 截(w.pickFirst, 40) }
+          if (t.lock) return { toast: 截(`${w.locked}: ${t.lock}`, 40) }
+          return {
+            pending: { label: 截(w.checking, 16), timeoutMs: 20_000 },
+            result: async () => {
+              const r = await 真开跑(scope, event)
+              if (!r.ok) return { toast: r.toast }
+              try {
+                await 开陪跑对话(ctx, 陪跑对话指令(r.task.name))
+                return { toast: 截(w.aiRunStarted(r.task.name), 40), refresh: true }
+              } catch {
+                return {
+                  toast: 截(w.aiRunFallback, 40),
+                  insert: 陪跑对话指令(r.task.name),
+                  refresh: true,
+                }
+              }
+            },
+          }
         },
         stop: (scope, event) => {
           const w = 语言(event)
