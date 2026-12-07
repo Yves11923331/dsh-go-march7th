@@ -171,7 +171,7 @@ def load_optional(path: str | Path | None = None,
     except MissingKeys as exc:
         return None, list(exc.keys), []
     except ConfigError as exc:
-        return None, [str(exc)], []
+        return None, [str(exc).splitlines()[0]], []
     issue = cfg.path_issues()
     return cfg, issue, list(cfg.warnings)
 
