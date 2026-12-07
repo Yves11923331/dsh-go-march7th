@@ -24,11 +24,14 @@ export const name = 'dsh-go-march7th'
 const picked = new Map()
 /** 清理 / 恢复登录态的第二步确认；存的是「刚才点了什么」。 */
 const 待确认 = new Map()
-/** 防双击：pending 还没回来时再点一次别再起一个。 */
+/** 防双击：pending 还没回来时再点一次别再起一个；也代表「刚点过开始」。 */
 let 点过开始 = 0
 /** 最近一次体检没过的项；首屏向导里绑 data.doctorRows。 */
 let 体检行 = []
+/** 点完开始到锁文件写出来之间的空窗：这段时间按钮就该显示「停止」。 */
 const 启动窗口 = 15_000
+/** 点完停止到锁释放之间的空窗（关 m7a / 浏览器要几十秒）：按钮先显示「开始」。 */
+const 收尾窗口 = 120_000
 const 确认时限 = 120_000
 /** 网页控制台地址；固定 8099（控制台.py 的默认端口）。 */
 const CONSOLE_URL = 'http://127.0.0.1:8099/'
@@ -96,6 +99,26 @@ function 控制台字段(w, on = 控制台在跑()) {
   }
 }
 
+/** 按钮要反映「刚点过」，不能等 15 秒轮询：点下去和状态文件更新之间有一段空窗。
+ *  启动中 = 刚点过开始、锁还没写出来；收尾中 = 刚点过停止、锁还没释放。
+ *  两者互斥：开始成功清停止标记，点停止时清启动标记，按钮不会卡在上一个动作上。 */
+function 过渡态() {
+  const now = Date.now()
+  const 启动中 = 点过开始 > 0 && now - 点过开始 < 启动窗口
+  return {
+    启动中,
+    收尾中: !启动中 && 停止标记 > 0 && now - 停止标记 < 收尾窗口,
+  }
+}
+
+/** 开始 / 停止是同一个按钮，文案只由「在不在跑」决定，别在两处各算一遍。 */
+function 按钮字段(w, 在跑, mins) {
+  return {
+    runLabel: 在跑 ? (mins ? w.stopMins(mins) : w.stop) : w.start,
+    aiRunLabel: 在跑 ? w.stop : w.aiRun,
+  }
+}
+
 async function 控制台数据(scope, caps) {
   const w = words(caps)
   const repo = findRepo()
@@ -117,18 +140,17 @@ async function 控制台数据(scope, caps) {
   const copilotText = !陪跑 ? '' : (陪跑.状态 === '需介入'
     ? `${w.ai}：${w.copilotHelp}（事件 ${陪跑.事件 ?? 0} 条，自愈 ${陪跑.自愈 ?? 0} 次）`
     : `${w.ai}：${w.copilotOn}（事件 ${陪跑.事件 ?? 0} 条）`)
-  // 停止后 2 分钟内锁可能还在（收尾中），按钮按「已停」显示，过渡更直观。
-  const 收尾中 = s.running && 停止标记 > 0 && Date.now() - 停止标记 < 120_000
-  const 显示在跑 = s.running && !收尾中
+  // 刚点下去、状态还没跟上的那一小段，也要让按钮跟上：启动中算在跑，收尾中算已停。
+  const { 启动中, 收尾中: 收尾 } = 过渡态()
+  const 收尾中 = s.running && 收尾
+  const 显示在跑 = (s.running || 启动中) && !收尾中
   return {
     statusText: s.statusText,
     lastText: s.lastText,
     doctorRows: 体检行,
     ...文本组(s),
     // 开始 / 停止是同一个按钮：标签跟着「有没有锁」走，不用记两个键。
-    runLabel: 显示在跑 ? (s.mins ? w.stopMins(s.mins) : w.stop) : w.start,
-    // AI 陪跑按钮空闲时是「开始运行 + AI 陪跑」，在跑时它就只是「停止」。
-    aiRunLabel: 显示在跑 ? w.stop : w.aiRun,
+    ...按钮字段(w, 显示在跑, s.mins),
     copilotText,
     hintText: [陪跑?.状态 === '需介入' ? w.hintHelp : '', s.hintText,
       收尾中 ? w.stopping : '', s.running ? '' : 低功耗提示,
@@ -237,9 +259,15 @@ function 停任务(pid, w) {
     return { toast: 截(w.stopFail, 40) }
   }
   停止标记 = Date.now()
+  点过开始 = 0
   作废()
   唤醒()
-  return { toast: 截(w.stopping, 40), refresh: true }
+  // 锁要等收尾才释放，先把按钮按「已停」画出来，别等下一轮轮询。
+  return {
+    toast: 截(w.stopping, 40),
+    patch: { ...按钮字段(w, false), hintText: w.stopping },
+    refresh: true,
+  }
 }
 
 /** 真正起任务：普通开始和「开始+AI陪跑」共用这一段，检查只有一套。 */
@@ -265,6 +293,7 @@ async function 真开跑(scope, event) {
   const logPath = path.join(RUNS, `${stamp}-${t.no}-${t.id}.log`)
   try {
     launchTask({ repo: repo.dir, py: repo.py, task: t, logPath })
+    停止标记 = 0   // 真起来了：上一次收尾的窗口到此为止
     记启动(t)
   } catch (e) {
     点过开始 = 0
@@ -287,7 +316,9 @@ function 开跑(scope, event) {
     pending: { label: 截(w.checking, 16), timeoutMs: 15_000 },
     result: async () => {
       const r = await 真开跑(scope, event)
-      return r.ok ? { toast: 截(w.started(r.task.name), 40) } : { toast: r.toast }
+      return r.ok
+        ? { toast: 截(w.started(r.task.name), 40), patch: { ...按钮字段(w, true), hintText: '' } }
+        : { toast: r.toast }
     },
   }
 }
@@ -299,7 +330,7 @@ function 陪跑对话指令(任务名) {
     `三月七「开始运行 + AI 陪跑」：任务「${任务名}」已经由面板起来了。你在这个新对话里自己跟，不要开子代理、不要委派给别人。`,
     `这个对话的标题应该是「AI 陪跑 · ${任务名}」；如果不是，说明指令发到了别的对话——先提醒用户切到它，不要在这里动手。`,
     '1. 先 `python3 运行时/面板.py` 确认在跑；然后你自己用 bash 后台起 `python3 运行时/陪跑.py attach`，每 2 分钟看一次它的输出。',
-    '2. 它写 `私人/介入记录/求助-*.md` 时，读简报 + `故障预案.md` 判断；要动状态先问用户拿原话，再走 `python3 运行时/操作.py <动作> --同意 "<原话>"`。',
+    '2. 它写 `私人/介入记录/求助-*.md` 时，读简报 + `出问题怎么办.md` 判断；要动状态先问用户拿原话，再走 `python3 运行时/操作.py <动作> --同意 "<原话>"`。',
     '3. 每次自愈或人工介入处理完，用 `python3 运行时/介入.py 记 <id> "<看到什么、做了什么、结果>"` 写回记录——这就是以后能上传的那一条。',
     '4. 要提到 GitHub：`python3 运行时/介入.py 链接 <id>`（已脱敏），**提交由用户在浏览器点**，你不要自己开链接。',
     '5. 不点同意/协议/支付、不扫码、不 kill -9；任务结束就收工，把结果用一句人话汇报给用户。',
@@ -730,7 +761,11 @@ export function apply(ctx) {
               try {
                 await 开陪跑对话(hostCtx, r.task.name)
                 const 指令 = 陪跑对话指令(r.task.name)
-                return { insert: 指令, copy: 指令, toast: 截(w.aiRunReady, 40) }
+                return {
+                  insert: 指令, copy: 指令,
+                  toast: 截(w.aiRunReady, 40),
+                  patch: { ...按钮字段(w, true), hintText: '' },
+                }
               } catch (e) {
                 记陪跑日志(`新建对话失败：${e?.stack ?? e}`)
                 const why = String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 18)
