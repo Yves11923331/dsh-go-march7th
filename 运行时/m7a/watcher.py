@@ -23,6 +23,7 @@ TITLE_ENTER = (0.50, 0.958)          # 标题页底部的「点击进入」
 TEAM_SLOTS = [(0.599, 0.888), (0.643, 0.888), (0.688, 0.888), (0.731, 0.888)]
 TEAM_CARDS = [(0.054, 0.224), (0.121, 0.224), (0.189, 0.224), (0.256, 0.224)]
 TEAM_START = (0.858, 0.888)          # 「启动「差分宇宙」」
+DIFF_START = (0.775, 0.889)          # 差分宇宙主界面的「开始游戏」
 
 TEAM_TASKS = ("divergent", "divergentloop")
 
@@ -34,6 +35,8 @@ class Settings:
     notice_every_s: float = 3.0
     team_quiet_s: float = 90.0          # 「开始对局」后日志安静这么久，按配队页处理（正常加载约 35 秒）
     team_tries: int = 2
+    diff_start_gap_s: float = 8.0
+    diff_start_max: int = 4
     blind_trigger: int = 3
     esc_max: int = 2
     esc_gap_s: float = 15.0
@@ -95,6 +98,8 @@ class Fallback:
     blind: int = field(init=False, default=0)
     esc_last: float = field(init=False, default=0.0)
     esc_count: int = field(init=False, default=0)
+    diff_last: float = field(init=False, default=0.0)
+    diff_count: int = field(init=False, default=0)
 
     def __post_init__(self) -> None:
         self._follower = logs.Follower(self.log_path)
@@ -124,6 +129,8 @@ class Fallback:
             # m7a 正在重试界面切换：先把「网络已恢复」这类弹窗清掉，别让它继续挡点击。
             # 这种日志最多二十秒一条，不用再加节流。
             self._dismiss()
+        if "差分宇宙-模式选择" in line and "超时" in line:
+            self._diff_start()
 
     # -- 动作 --
     def _dismiss(self) -> None:
@@ -156,6 +163,20 @@ class Fallback:
         ok, reason = self.actions.press_key("Escape")
         tail = "成功" if ok else f"失败 {reason}"
         self.say(f"== 兜底：连续未识别，按 ESC 第 {self.esc_count} 次：{tail} ==")
+
+    def _diff_start(self) -> None:
+        """新版主界面的「开始游戏」模板匹配不到时，按画面比例补点一次。"""
+        now = self.clock()
+        if self.diff_count >= self.settings.diff_start_max:
+            return
+        if now - self.diff_last < self.settings.diff_start_gap_s:
+            return
+        self.diff_last = now
+        self.diff_count += 1
+        if self.actions.click_viewport([DIFF_START]):
+            self.say("== 兜底：差分宇宙主界面，按画面比例点了「开始游戏」 ==")
+        else:
+            self.say("== 兜底：想点差分宇宙「开始游戏」，但连不上浏览器（CDP） ==")
 
     def _team(self) -> None:
         self.team_tries += 1

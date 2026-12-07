@@ -149,6 +149,23 @@ class TeamTest(Base):
         self.assertEqual(self.actions.clicks, [])
 
 
+class DiffStartTest(Base):
+    def test_mode_select_timeout_clicks_start_game(self):
+        self.write("2026-12-07 16:24:41 | WARNING | 切换到 差分宇宙-模式选择 超时，准备重试")
+        self.fb.tick()
+        self.assertEqual(self.actions.clicks, [[watcher.DIFF_START]])
+        self.assertTrue(any("开始游戏" in s for s in self.said))
+
+        self.write("2026-12-07 16:24:45 | WARNING | 切换到 差分宇宙-模式选择 超时，准备重试")
+        self.fb.tick()
+        self.assertEqual(len(self.actions.clicks), 1, "8 秒内不重复点")
+
+        self.clock.advance(9)
+        self.write("2026-12-07 16:24:55 | WARNING | 切换到 差分宇宙-模式选择 超时，准备重试")
+        self.fb.tick()
+        self.assertEqual(len(self.actions.clicks), 2)
+
+
 class NoticeTest(Base):
     def test_notice_polled_every_three_seconds(self):
         self.actions.notice = True
