@@ -52,10 +52,13 @@ DEBUG_PORT = 9222
 
 
 子进程 = {}          # 正在跑的 m7a，收到信号时整组收
+停止请求 = False      # 收尾阶段用：等大厅/预热时也要能被 SIGTERM 打断
 
 
 def _装信号处理():
     def _on_term(signum, frame):
+        global 停止请求
+        停止请求 = True
         print("\n[收到终止信号] 正在收尾（关 m7a → 关浏览器）…", flush=True)
         p = 子进程.get("m7a")
         if p and p.poll() is None:
@@ -85,6 +88,10 @@ def 归一退出码(rc):
 
 class 启动失败(Exception):
     """用户能看懂的失败，不带堆栈。"""
+
+
+class 已停止(Exception):
+    """等待大厅阶段收到 SIGTERM：不算失败，按「已中断」退出（143）。"""
 
 
 def load_conf():
@@ -245,6 +252,8 @@ def 等就绪(warm, timeout=600):
     end = time.time() + timeout
     排队过 = False
     while time.time() < end:
+        if 停止请求:
+            raise 已停止()
         if warm.poll() is not None:
             raise 启动失败(f"预热进程退出了（退出码 {warm.returncode}），看上面的日志。")
         lobby, login, queue, consent, terms = 页面状态()
@@ -510,6 +519,9 @@ if __name__ == "__main__":
     rc = 1            # 非正常返回时状态文件不能再写「成功」
     try:
         rc = main()
+    except 已停止:
+        print("\n[收到终止信号] 已停止等待（浏览器会正常关掉）", file=sys.stderr)
+        rc = 143
     except 启动失败 as e:
         print(f"\n[没跑起来] {e}", file=sys.stderr)
         rc = 3

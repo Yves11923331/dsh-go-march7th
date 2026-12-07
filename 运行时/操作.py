@@ -110,6 +110,12 @@ def 动作_停任务(args):
         print(f"停止失败：{e}")
         return 1
     print(f"已发送 SIGTERM 给 pid {pid}，等它自己退（别 kill -9）。")
+    for _ in range(8):
+        time.sleep(5)
+        if 在跑() is None:
+            print("已停止。")
+            return 0
+    print("信号已发，但进程还在收尾；过一会儿用「状态」看，别强杀。")
     return 0
 
 
