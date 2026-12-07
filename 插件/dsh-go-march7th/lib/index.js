@@ -117,18 +117,22 @@ async function 控制台数据(scope, caps) {
   const copilotText = !陪跑 ? '' : (陪跑.状态 === '需介入'
     ? `${w.ai}：${w.copilotHelp}（事件 ${陪跑.事件 ?? 0} 条，自愈 ${陪跑.自愈 ?? 0} 次）`
     : `${w.ai}：${w.copilotOn}（事件 ${陪跑.事件 ?? 0} 条）`)
+  // 停止后 2 分钟内锁可能还在（收尾中），按钮按「已停」显示，过渡更直观。
+  const 收尾中 = s.running && 停止标记 > 0 && Date.now() - 停止标记 < 120_000
+  const 显示在跑 = s.running && !收尾中
   return {
     statusText: s.statusText,
     lastText: s.lastText,
     doctorRows: 体检行,
     ...文本组(s),
     // 开始 / 停止是同一个按钮：标签跟着「有没有锁」走，不用记两个键。
-    runLabel: s.running ? (s.mins ? w.stopMins(s.mins) : w.stop) : w.start,
+    runLabel: 显示在跑 ? (s.mins ? w.stopMins(s.mins) : w.stop) : w.start,
     // AI 陪跑按钮空闲时是「开始运行 + AI 陪跑」，在跑时它就只是「停止」。
-    aiRunLabel: s.running ? w.stop : w.aiRun,
+    aiRunLabel: 显示在跑 ? w.stop : w.aiRun,
     copilotText,
     hintText: [陪跑?.状态 === '需介入' ? w.hintHelp : '', s.hintText,
-      s.running ? '' : 低功耗提示, copilotText].filter(Boolean).join(' '),
+      收尾中 ? w.stopping : '', s.running ? '' : 低功耗提示,
+      copilotText].filter(Boolean).join(' '),
     selectedLabel: t ? `${w.picked}${t.no} ${t.name}（${t.time}）` : w.pick,
     logName: s.logName,
     ...控制台字段(w),
@@ -221,6 +225,10 @@ function 记录行() {
   }).filter(Boolean)
 }
 
+/** 刚点过停止的时间：跑任务.py 收尾（关 m7a / 浏览器）期间锁还没释放，
+ *  面板光看锁会一直停在「停止」。记一笔，让按钮先变回「开始运行」。 */
+let 停止标记 = 0
+
 /** 有锁就停：普通开始、AI 陪跑、单独的停止按钮共用这一条。 */
 function 停任务(pid, w) {
   try {
@@ -228,6 +236,7 @@ function 停任务(pid, w) {
   } catch {
     return { toast: 截(w.stopFail, 40) }
   }
+  停止标记 = Date.now()
   作废()
   唤醒()
   return { toast: 截(w.stopping, 40), refresh: true }
