@@ -196,6 +196,13 @@ def 命令链接(args):
         "labels": "介入记录",
     })
     print(f"https://github.com/{args.仓库}/issues/new?{q}")
+    # 记一笔：生成了提交链接，就当这条准备上传了；C5 清理只认这个标记。
+    try:
+        data["已生成链接"] = time.strftime("%F %T")
+        (记录目录 / f"{args.id}.json").write_text(
+            json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
     print("\n浏览器里确认一遍再点提交；截图要附就自己拖进去。AI 不代点。", file=__import__("sys").stderr)
     return 0
 
