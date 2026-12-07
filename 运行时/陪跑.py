@@ -281,7 +281,9 @@ def 自愈(记录器, 动作, ws):
         # 云游戏画面 16:9，返回主界面在底部中间（故障预案.md 里量过：960×540 的 480,490）。
         try:
             import 画面
-            画面.点击(0.5, 0.907)
+            ok, 原因 = 画面.点击(0.5, 0.907)
+            if not ok:
+                return False, f"点击失败：{原因}"
             记录器.自愈.append(动作)
             return True, "点了返回主界面"
         except Exception as e:

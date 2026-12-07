@@ -323,6 +323,12 @@ li.disabled .tname,li.disabled .tmeta{color:var(--muted);opacity:.6}
   margin:0 auto;box-shadow:0 10px 30px rgba(0,0,0,.16)}
 #screen img{width:100%;height:100%;object-fit:contain;display:block}
 #screen .hint{line-height:1.5;color:var(--muted)}
+
+.vkeys{display:flex;gap:8px;margin-top:8px}
+.vkey{flex:1;padding:10px 0;border-radius:10px;border:1px solid var(--line);
+  background:color-mix(in srgb,var(--fg) 5%,var(--panel));color:var(--fg);
+  font:13px/1 inherit;cursor:pointer}
+.vkey:active,.vkey.hit{background:color-mix(in srgb,var(--accent) 22%,var(--panel))}
 #vcap{font-size:12px;color:var(--muted);padding:8px 2px;display:flex;gap:6px;
   align-items:center;justify-content:center}
 .vbar{display:flex;gap:10px;align-items:center;justify-content:center;
@@ -505,10 +511,15 @@ PAGE = """<!doctype html><html lang="zh" data-theme="dark"><meta charset="utf-8"
   <section class="view" id="v-view">
     <div class="vbar">
       <button id="actBtn" class="vact" onclick="toggleAct()" aria-pressed="false">主动介入</button>
-      <span id="actTip" class="muted small">关：只看画面；开：点画面 = 点游戏</span>
+      <span id="actTip" class="muted small">关：只看画面；开：点/按/拖画面 = 操作游戏</span>
     </div>
     <div id="screen"><div class="hint" id="vhint">连接游戏画面…</div></div>
-    <div id="vcap"><span class="dot"></span><span id="vcaptxt">实时画面 · 约 2 帧/秒</span></div>
+    <div class="vkeys" id="vkeys">
+      <button class="vkey" data-key="Escape">ESC</button>
+      <button class="vkey" data-key="Enter">回车</button>
+      <button class="vkey" data-key="Space">空格</button>
+    </div>
+    <div id="vcap"><span class="dot"></span><span id="vcaptxt">实时画面 · 约 2 帧/秒 · 长按=按住，拖动=拖</span></div>
   </section>
   <section class="view" id="v-login">
     <div class="lhero">
@@ -826,39 +837,72 @@ function startScreen(){
   img.src='/frame?_'+Date.now();
 }
 
-// —— 主动介入：用户自己点画面 = 点游戏（不做识别，坐标由人决定） ——
+// —— 主动介入：点/长按/拖动画面 = 操作游戏；ESC/回车/空格 = 按键 ——
 let actOn=false;
 function toggleAct(){
   actOn=!actOn;
   const b=document.getElementById('actBtn'), s=document.getElementById('screen');
   b.classList.toggle('on',actOn);
   b.setAttribute('aria-pressed',actOn?'true':'false');
-  b.textContent = actOn ? '介入中 · 点画面' : '主动介入';
+  b.textContent = actOn ? '介入中 · 操作画面' : '主动介入';
   s.classList.toggle('act',actOn);
   document.getElementById('actTip').textContent = actOn
-    ? '已开启：点画面里的位置 = 点游戏那个位置；再点按钮关闭'
-    : '关：只看画面；开：点画面 = 点游戏';
+    ? '已开启：点=点游戏，长按=按住，拖动=拖；下面三个键也发到游戏'
+    : '关：只看画面；开：点/按/拖画面 = 操作游戏';
 }
-document.getElementById('screen').addEventListener('click', async ev=>{
-  if(!actOn) return;
+function 画面比例(ev){
   const box=document.getElementById('screen'), im=box.querySelector('img');
-  if(!im || !im.naturalWidth) return;
-  const r=im.getBoundingClientRect(), br=box.getBoundingClientRect();
+  if(!im || !im.naturalWidth) return null;
+  const r=im.getBoundingClientRect();
   const scale=Math.min(r.width/im.naturalWidth, r.height/im.naturalHeight);
   const dw=im.naturalWidth*scale, dh=im.naturalHeight*scale;
   const ox=r.left+(r.width-dw)/2, oy=r.top+(r.height-dh)/2;
-  const fx=(ev.clientX-ox)/dw, fy=(ev.clientY-oy)/dh;
-  if(fx<0||fx>1||fy<0||fy>1) return;
+  return {fx:(ev.clientX-ox)/dw, fy:(ev.clientY-oy)/dh, br:box.getBoundingClientRect()};
+}
+let 按下=null;
+const 画布=document.getElementById('screen');
+画布.addEventListener('pointerdown', ev=>{
+  if(!actOn) return;
+  if(!画面比例(ev)) return;
+  按下={p:画面比例(ev), x:ev.clientX, y:ev.clientY, t:Date.now()};
+  画布.setPointerCapture?.(ev.pointerId);
+  ev.preventDefault();
+});
+画布.addEventListener('pointerup', async ev=>{
+  if(!actOn || !按下) return;
+  const 起=按下; 按下=null;
+  const p=画面比例(ev); if(!p) return;
+  if(起.p.fx<0||起.p.fx>1||起.p.fy<0||起.p.fy>1) return;
+  if(p.fx<0||p.fx>1||p.fy<0||p.fy>1) return;
+  const 按住=Date.now()-起.t, 位移=Math.hypot(ev.clientX-起.x, ev.clientY-起.y);
+  const body={fx:起.p.fx, fy:起.p.fy};
+  let 说明='点';
+  if(位移>10){ body.toFx=p.fx; body.toFy=p.fy; 说明='拖动'; }
+  else if(按住>450){ body.hold=按住; 说明='长按'; }
   try{
-    const res=await postJSON('/screen/click',{fx,fy});
-    if(res && res.ok===false) throw new Error('浏览器没响应');
-    const dot=document.createElement('div'); dot.className='ripple';
+    const res=await postJSON('/screen/click', body);
+    if(!res || res.ok!==true) throw new Error('浏览器没响应');
+    const br=p.br, dot=document.createElement('div');
+    dot.className='ripple';
     dot.style.left=(ev.clientX-br.left)+'px';
     dot.style.top=(ev.clientY-br.top)+'px';
-    box.appendChild(dot); setTimeout(()=>dot.remove(),700);
+    画布.appendChild(dot); setTimeout(()=>dot.remove(),700);
   }catch(e){
-    document.getElementById('actTip').textContent='点击没生效：'+(e.message||e);
+    document.getElementById('actTip').textContent=说明+'没生效：'+(e.message||e);
   }
+});
+画布.addEventListener('pointercancel', ()=>{ 按下=null; });
+document.querySelectorAll('.vkey').forEach(b=>{
+  b.addEventListener('click', async ()=>{
+    if(!actOn){ document.getElementById('actTip').textContent='先点「主动介入」再按键'; return; }
+    try{
+      const res=await postJSON('/screen/key',{key:b.dataset.key});
+      if(!res || res.ok!==true) throw new Error('浏览器没响应');
+      b.classList.add('hit'); setTimeout(()=>b.classList.remove('hit'),150);
+    }catch(e){
+      document.getElementById('actTip').textContent='按键没生效：'+(e.message||e);
+    }
+  });
 });
 
 // 支持 #logs / #view 直达（方便书签和截图）
@@ -1127,11 +1171,28 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 body = self._body()
                 fx, fy = float(body.get("fx")), float(body.get("fy"))
+                按住 = int(float(body.get("hold") or 0))
+                到 = None
+                if body.get("toFx") is not None and body.get("toFy") is not None:
+                    到 = (float(body["toFx"]), float(body["toFy"]))
             except (ValueError, TypeError, AttributeError):
                 return self._send(400, '{"error":"坐标不对"}')
-            ok = scr.点击(fx, fy)
-            return self._send(200 if ok else 409,
-                              json.dumps({"ok": ok}, ensure_ascii=False))
+            ok, 原因 = scr.点击(fx, fy, 按住=按住, 到=到)
+            if not ok:
+                print(f"[画面点击] 没生效：{原因}", flush=True)
+            return self._send(200 if ok else 409, json.dumps(
+                {"ok": ok, "error": "" if ok else 原因}, ensure_ascii=False))
+        if url.path == "/screen/key":
+            try:
+                body = self._body()
+                键 = str(body.get("key") or "")
+            except (ValueError, TypeError):
+                return self._send(400, '{"error":"请求体不对"}')
+            ok, 原因 = scr.按键(键)
+            if not ok:
+                print(f"[画面按键] 没生效：{原因}", flush=True)
+            return self._send(200 if ok else 409, json.dumps(
+                {"ok": ok, "error": "" if ok else 原因}, ensure_ascii=False))
         if url.path in ("/login/fill", "/login/click", "/login/tap"):
             try:
                 body = self._body()
