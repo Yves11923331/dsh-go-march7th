@@ -9,6 +9,7 @@
     python3 运行时/报告.py --行数 8    # 控制日志条数
 """
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -27,10 +28,20 @@ KEYS = ("ERROR", "WARNING", "当前界面", "切换到", "已领取", "暂无", 
 # 只看日志尾部这么多字节：关键行总在最近，整份读会把几十 MB 拉进内存。
 WINDOW = 512 * 1024
 
+# 调试端口：默认 9222/9223；测试用 M7A_CDP_PORTS 指到空闲端口，避免读到真实运行中的浏览器。
+def _ports() -> tuple[int, ...]:
+    raw = os.environ.get("M7A_CDP_PORTS", "9222,9223")
+    out = []
+    for part in raw.split(","):
+        part = part.strip()
+        if part.isdigit():
+            out.append(int(part))
+    return tuple(out) or (9222, 9223)
+
 
 def 浏览器活着() -> bool:
     """靠 CDP 端口探活，不认构建路径——换 chromium 版本也不会误判。"""
-    return cdp.has_page()
+    return cdp.has_page(_ports())
 
 
 def 任务在跑() -> bool:
@@ -77,7 +88,7 @@ def cloud_minutes(path: Path | None) -> str | None:
 
 def shot(dest: Path) -> bool:
     """抓一张图（按 video 矩形裁剪，约 40KB）。"""
-    sess = cdp.connect()
+    sess = cdp.connect(_ports())
     if sess is None:
         return False
     try:

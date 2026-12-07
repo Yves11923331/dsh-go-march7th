@@ -121,13 +121,13 @@ class OtherCliTest(Fixture):
         self.assertIn("18", r.stdout)
 
     def test_report_without_browser(self):
-        r = run("报告.py", "--不截图", env=self.env, timeout=60)
+        r = run("报告.py", "--不截图", env={**self.env, "M7A_CDP_PORTS": "1"}, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("状态: 空闲", r.stdout)
 
     def test_report_uses_lock_not_command_substring(self):
         """以前靠命令行子串判断在跑，任何提到文件名的命令都会误报。"""
-        r = run("报告.py", "--不截图", env=self.env, timeout=60)
+        r = run("报告.py", "--不截图", env={**self.env, "M7A_CDP_PORTS": "1"}, timeout=60)
         self.assertIn("状态: 空闲", r.stdout)
 
 
