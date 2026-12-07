@@ -97,7 +97,11 @@ if [ "$DRY" = 1 ]; then
   echo
   echo "干跑结束：上面都通过就会做这些"
   echo "  · 改 $PKG_JSON 的 version 为 $VER"
-  echo "  · 在 $CHANGELOG 插入新一节（提交列表自动生成）"
+  if [ -n "$NOTES" ]; then
+    echo "  · 在 $CHANGELOG 插入新一节（用 $NOTES）"
+  else
+    echo "  · 在 $CHANGELOG 插入新一节（提交列表自动生成）"
+  fi
   echo "  · 提交、打 tag $TAG、push main + tag"
   if [ "$PRE" = 1 ]; then
     echo "  · gh release（pre-release）+ npm publish --tag beta"
