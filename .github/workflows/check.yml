@@ -1,0 +1,29 @@
+name: 检查
+
+# 只跑离线测试：不联网、不启动浏览器、不碰登录态。
+# 和本地 `bash 检查.sh` 是同一个入口，避免两边规矩分叉。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 全量检查
+        run: bash 检查.sh
