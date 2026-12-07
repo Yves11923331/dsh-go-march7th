@@ -6,6 +6,7 @@
 //   破坏性操作（清理 / 恢复登录态）改成两步确认。
 import path from 'node:path'
 import { readFileSync, readdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readConsoleToken, readLockPid,
@@ -218,7 +219,6 @@ function 记录行() {
   }).filter(Boolean)
 }
 
-/** 开始一个任务：合并按钮和原来的「开始」共用这一段，避免两套检查走偏。 */
 /** 真正起任务：普通开始和「开始+AI陪跑」共用这一段，检查只有一套。 */
 async function 真开跑(scope, event) {
   const w = 语言(event)
@@ -575,6 +575,27 @@ export function apply(ctx) {
       'clean:image': 清理('image'),
       'clean:full': 清理('full'),
       'login:snapshot': 登录态操作('snapshot'),
+      'ask:cleanRecords': 问确认('records'),
+      'do:cleanRecords': (scope, event) => {
+        const w = 语言(event)
+        const armed = 确认中(scope)
+        待确认.delete(键(scope))
+        if (!armed || armed.kind !== 'records') return { toast: 截(w.nothingToDo, 40), refresh: true }
+        if (!已确认(event)) return { toast: 截(w.cancelled, 40), refresh: true }
+        const repo = findRepo()
+        if (!repo) return { toast: 截(w.noRepoShort, 40) }
+        return {
+          pending: { label: 截(w.cleaning, 16), timeoutMs: 15_000 },
+          result: async (signal) => {
+            const r = await run(repo.py, [path.join(repo.dir, '运行时', '清理.py'), '--预设', '介入'], {
+              cwd: repo.dir, timeout: 12_000, signal,
+            })
+            if (r.code !== 0) return { toast: 截(w.opFail, 40) }
+            const n = (String(r.out).match(/已清理 (\d+) 个文件/) || [])[1]
+            return { toast: 截(n ? `已清理 ${n} 个已处理的记录` : w.recordCleaned, 40) }
+          },
+        }
+      },
       'ask:restore': 问确认('restore'),
       'do:restore': (scope, event) => {
         const w = 语言(event)
@@ -723,16 +744,17 @@ export function apply(ctx) {
           const repo = findRepo()
           const id = String(event?.value?.id ?? event?.args?.id ?? '')
           if (!repo || !id) return { toast: 截(w.recordsNone, 40) }
-          return {
-            pending: { label: 截(w.checking, 16), timeoutMs: 10_000 },
-            result: async (signal) => {
-              const r = await run(repo.py, [path.join(repo.dir, '运行时', '介入.py'), '链接', id], {
-                cwd: repo.dir, timeout: 9_000, signal,
-              })
-              const url = (String(r.out).match(/https:\/\/\S+/) || [])[0]
-              if (r.code !== 0 || !url) return { toast: 截(w.opFail, 40) }
-              return { link: url, toast: 截(w.recordsOpened, 40) }
-            },
+          // 同步生成链接：link 效果不能在 pending 的延迟结果里返回（App 会丢掉），
+          // 这一步只是读本地记录 + 拼 URL，几十毫秒，值得。
+          try {
+            const out = execFileSync(repo.py, [path.join(repo.dir, '运行时', '介入.py'), '链接', id], {
+              cwd: repo.dir, timeout: 8_000, encoding: 'utf8',
+            })
+            const url = (String(out).match(/https:\/\/\S+/) || [])[0]
+            if (!url) return { toast: 截(w.opFail, 40) }
+            return { link: url, toast: 截(w.recordsOpened, 40) }
+          } catch {
+            return { toast: 截(w.opFail, 40) }
           }
         },
       },

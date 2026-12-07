@@ -16,11 +16,13 @@ Preferences、Local State、Network、IndexedDB、Session Storage。
     python3 运行时/清理.py                 # 预设「日常」：截图/日志，每目录 50MB
     python3 运行时/清理.py --预设 图片      # 只清截图，不动日志
     python3 运行时/清理.py --预设 彻底      # 再加浏览器缓存（要没在跑）
+    python3 运行时/清理.py --预设 介入      # 只删写过结论的介入记录（上传过再清）
     python3 运行时/清理.py --看             # 只看现在占了多少，不删
     python3 运行时/清理.py --干跑           # 打印会删什么，不真删
     python3 运行时/清理.py --max-mb 30      # 改单目录上限
 """
 import argparse
+import json
 import os
 import shutil
 from pathlib import Path
@@ -31,6 +33,7 @@ TAG = b"--march-7th-assistant-sr-cloud-game"
 
 图片后缀 = {".png", ".jpg", ".jpeg", ".webp"}
 日志后缀 = {".log", ".txt"}
+记录目录 = ROOT / "私人" / "介入记录"
 
 # 本地产物目录（丢了不影响复现）
 本地目录 = [
@@ -186,14 +189,48 @@ def 体积报告(profile: Path, 上游: Path):
     print(f"  {目录体积(profile) / 1024 / 1024:>7.1f}MB  （profile 总计，含登录态）")
 
 
+def 清介入记录(dry):
+    """只删「写过结论」的记录：结论意味着已经处理/上传过，没处理的是证据。"""
+    if not 记录目录.exists():
+        print("  没有介入记录目录。")
+        return 0
+    删 = []
+    for j in sorted(记录目录.glob("*.json")):
+        try:
+            data = json.loads(j.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not data.get("结论"):
+            continue
+        for f in (j, j.with_suffix(".jsonl"), j.with_suffix(".md"),
+                  记录目录 / f"求助-{j.stem}.md"):
+            if f.exists():
+                删.append(f)
+    总 = sum(f.stat().st_size for f in 删) / 1e6
+    for f in 删:
+        print(f"  {'会删' if dry else '删除'}：{f.name}")
+        if not dry:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    print(f"已清理 {len(删)} 个文件（{总:.1f}MB），只删写过结论的；没处理过的记录保留。")
+    return len(删)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--预设", default="日常", choices=list(预设))
+    ap.add_argument("--预设", default="日常", choices=list(预设) + ["介入"])
     ap.add_argument("--max-mb", type=float, default=None, help="覆盖该预设的单目录上限(MB)")
     ap.add_argument("--keep-min", type=int, default=1, help="每目录至少留几个最新的（默认 1）")
     ap.add_argument("--干跑", "--dry-run", dest="dry", action="store_true")
     ap.add_argument("--看", "--report", dest="看", action="store_true", help="只报体积，不删")
     args = ap.parse_args()
+
+    if args.预设 == "介入":
+        print("== 清理（预设「介入」：只删已经写过结论的介入记录）==")
+        清介入记录(args.dry)
+        return 0
 
     后缀, 上限MB, 含缓存, 说明 = 预设[args.预设]
     if args.max_mb is not None:
