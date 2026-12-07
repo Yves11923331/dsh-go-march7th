@@ -72,6 +72,15 @@ class Follower:
         self.path = Path(path)
         self.offset = 0
 
+    def skip_to_end(self) -> None:
+        """从「现在」开始跟：把偏移移到文件末尾（不把旧内容当成新事件）。"""
+        try:
+            with self.path.open("r", encoding="utf-8", errors="replace") as fh:
+                fh.seek(0, os.SEEK_END)
+                self.offset = fh.tell()
+        except OSError:
+            self.offset = 0
+
     def read_new(self) -> list[str]:
         try:
             with self.path.open("r", encoding="utf-8", errors="replace") as fh:

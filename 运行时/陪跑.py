@@ -21,13 +21,16 @@ import argparse
 import json
 import re
 import signal
+import sys
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parent
-记录目录 = REPO / "私人" / "介入记录"
-状态文件 = HERE / ".陪跑.json"
+if str(HERE) not in sys.path:                     # 直接 `python3 运行时/陪跑.py` 也能 import m7a
+    sys.path.insert(0, str(HERE))
+
+from m7a import cdp, logs, paths, procs, state  # noqa: E402
+
 停止请求 = False
 
 # 日志安静多久算「停滞」。差分宇宙单局可能好几分钟没输出，别设太短。
@@ -47,34 +50,13 @@ REPO = HERE.parent
     (re.compile(r"Traceback|CRITICAL|FATAL"), "脚本异常", "人"),
 ]
 
-
-def 进程在(pid):
-    """pid 还在，而且真的是 跑任务.py（防 pid 复用）。"""
-    if not pid:
-        return False
-    try:
-        cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-    except OSError:
-        return False
-    return "跑任务.py" in cmd
-
-
-def 读当前任务():
-    try:
-        d = json.loads((HERE / ".当前任务.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not 进程在(d.get("pid")):
-        return None
-    return d
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+行首 = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+ \| [A-Z]+ \| ")
 
 
 def runid(任务):
+    """一次运行的稳定 id：`<开始戳>-<任务 id>`；缺字段也要给出可用名字。"""
     return f"{任务.get('开始') or 0}-{任务.get('id') or 任务.get('号') or 'task'}"
-
-
-ANSI = re.compile(r"\x1b\[[0-9;]*m")
-行首 = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+ \| [A-Z]+ \| ")
 
 
 def 洗一行(line):
@@ -83,26 +65,128 @@ def 洗一行(line):
 
 
 def 取尾部(path, n=40):
-    """日志可能几十 MB，只读最后 64KB；第一行可能被截半，丢掉。"""
+    """求助简报里的日志尾巴；只从文件尾部读，读不到给人话而不是空串。"""
+    return "\n".join(logs.tail(path, lines=n, max_bytes=64 * 1024, width=4000)) \
+        or "（日志读不到）"
+
+
+def 进程在(pid):
+    """pid 还在，而且真的是 跑任务.py（防 pid 复用）。"""
     try:
-        p = Path(path)
-        size = p.stat().st_size
-        with p.open("rb") as fh:
-            if size > 64 * 1024:
-                fh.seek(size - 64 * 1024)
-            data = fh.read()
+        value = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if value <= 0:
+        return False
+    return value in procs.pids_matching("跑任务.py")
+
+
+def 读当前任务(p=None):
+    """`.当前任务.json` + 进程核对；对不上就当没在跑。"""
+    P = p or paths.default()
+    d = state.read_object(P.task_state)
+    if not d or not 进程在(d.get("pid")):
+        return None
+    return d
+
+
+def 读退出码(P, 任务):
+    """收尾时回读同一 pid 的退出码；换了任务（pid 不同）就当没拿到。"""
+    d = state.read_object(P.task_state)
+    if d.get("pid") == 任务.get("pid"):
+        return d.get("码")
+    return None
+
+
+class 去重器:
+    """同一症状 + 同一行只记一次。
+
+    键沿用旧实现：`(类型, 行前 60 字)`——日志常有「同一条错在循环里刷屏」，
+    不这样压会瞬间写出几百条一样的记录。
+    """
+
+    def __init__(self, 前缀长=60):
+        self.前缀长 = 前缀长
+        self._见过 = set()
+
+    def 命中(self, 类型, line):
+        """首次出现返回 True（该记），重复返回 False（跳过）。"""
+        key = (类型, line[:self.前缀长])
+        if key in self._见过:
+            return False
+        self._见过.add(key)
+        return True
+
+    def __len__(self):
+        return len(self._见过)
+
+
+class 陪跑状态:
+    """采样循环里的「该不该报」判断，抽出来就能单测。
+
+    两件事：日志停滞（只报一次，等新输出再重新计时）、
+    连不上 9222（起浏览器有 90 秒宽限，之后每 10 分钟最多提一次）。
+    时间一律由调用方传进来，测试不用等真时间。
+    """
+
+    def __init__(self, now, *, 停滞秒=停滞秒, 端口宽限=90.0, 端口间隔=600.0):
+        self.停滞秒 = 停滞秒
+        self.端口宽限 = 端口宽限
+        self.端口间隔 = 端口间隔
+        self.上次有输出 = now
+        self.已报停滞 = False
+        self.端口静默到 = now + 端口宽限
+        self.上次端口报 = float("-inf")   # 没报过：第一次过了宽限期就能报
+
+    def 有输出(self, now):
+        """读到新行：重新开始计停滞时间。"""
+        self.上次有输出 = now
+        self.已报停滞 = False
+
+    def 该报停滞(self, now):
+        if self.已报停滞 or now - self.上次有输出 <= self.停滞秒:
+            return False
+        self.已报停滞 = True
+        self.上次有输出 = now
+        return True
+
+    def 该报端口(self, now):
+        if now <= self.端口静默到 or now - self.上次端口报 <= self.端口间隔:
+            return False
+        self.上次端口报 = now
+        return True
+
+
+def _写文本(path, text):
+    """非 JSON 的产物（md / jsonl）也走「临时文件 + replace」，写一半不破坏旧内容。"""
+    target = Path(path)
+    tmp = target.with_name(f".{target.name}.tmp")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(target)
+        return True
     except OSError:
-        return "（日志读不到）"
-    lines = data.decode("utf-8", "replace").splitlines()
-    if size > 64 * 1024 and lines:
-        lines = lines[1:]
-    return "\n".join(lines[-n:])
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def _追加一行(path, text):
+    try:
+        with Path(path).open("a", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        return True
+    except OSError:
+        return False
 
 
 class 记录:
     """一条运行的证据：jsonl 追加、md 随时可读、状态文件给面板看。"""
 
-    def __init__(self, 任务):
+    def __init__(self, 任务, 目录, 状态文件):
         self.任务 = 任务
         self.id = runid(任务)
         self.开始 = time.time()
@@ -110,9 +194,11 @@ class 记录:
         self.自愈 = []
         self.需介入 = False
         self.求助 = ""
-        记录目录.mkdir(parents=True, exist_ok=True)
-        self.jsonl = 记录目录 / f"{self.id}.jsonl"
-        self.md = 记录目录 / f"{self.id}.md"
+        self.目录 = Path(目录)
+        self.状态文件 = Path(状态文件)
+        self.目录.mkdir(parents=True, exist_ok=True)
+        self.jsonl = self.目录 / f"{self.id}.jsonl"
+        self.md = self.目录 / f"{self.id}.md"
         self._写状态("观察中")
 
     def 加(self, 类型, 说明, 动作="", 结果=""):
@@ -122,11 +208,7 @@ class 记录:
         if 结果:
             e["结果"] = 结果
         self.事件.append(e)
-        try:
-            with self.jsonl.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(e, ensure_ascii=False) + "\n")
-        except OSError:
-            pass
+        _追加一行(self.jsonl, json.dumps(e, ensure_ascii=False))
         self._写摘要()
         # 状态文件也要跟着走，否则面板上的「事件 N 条 / 自愈 N 次」一直停在开场。
         self._写状态("需介入" if self.需介入 else "观察中")
@@ -136,7 +218,7 @@ class 记录:
 
     def 要人(self, 类型, 说明):
         self.需介入 = True
-        self.求助 = str(记录目录 / f"求助-{self.id}.md")
+        self.求助 = str(self.目录 / f"求助-{self.id}.md")
         self.写求助(类型, 说明)
         self._写状态("需介入")
         # 时间线里单独标「求助」，不然同一症状会连着出现两条一样的。
@@ -164,10 +246,7 @@ class 记录:
             "   点同意/扫码/支付一律不许代点。",
             "3. 处理完把结论写回这条记录：`python3 运行时/介入.py 记 <id> \"<结论>\"`。",
         ]
-        try:
-            Path(self.求助).write_text("\n".join(行) + "\n", encoding="utf-8")
-        except OSError:
-            pass
+        _写文本(self.求助, "\n".join(行) + "\n")
 
     def _写摘要(self):
         行 = [f"# 介入记录：{self.任务.get('名') or '任务'} · {self.id}", "",
@@ -179,21 +258,15 @@ class 记录:
         行 += [f"- {e['时间'][11:]} {e['类型']}：{e['说明']}"
                + (f"（{e.get('动作','')}{e.get('结果','')}）" if e.get("动作") else "")
                for e in self.事件]
-        try:
-            self.md.write_text("\n".join(行) + "\n", encoding="utf-8")
-        except OSError:
-            pass
+        _写文本(self.md, "\n".join(行) + "\n")
 
     def _写状态(self, 状态):
-        try:
-            状态文件.write_text(json.dumps({
-                "id": self.id, "任务": self.任务.get("名"), "pid": self.任务.get("pid"),
-                "开始": self.开始, "状态": 状态,
-                "自愈": len(self.自愈), "事件": len(self.事件),
-                "记录": str(self.md), "求助": self.求助, "更新": time.time(),
-            }, ensure_ascii=False), encoding="utf-8")
-        except OSError:
-            pass
+        state.write_json(self.状态文件, {
+            "id": self.id, "任务": self.任务.get("名"), "pid": self.任务.get("pid"),
+            "开始": self.开始, "状态": 状态,
+            "自愈": len(self.自愈), "事件": len(self.事件),
+            "记录": str(self.md), "求助": self.求助, "更新": time.time(),
+        })
 
     def 收尾(self, 码=None):
         # 先记「收尾」再写最终状态：加() 会把状态写成「观察中」，
@@ -204,73 +277,34 @@ class 记录:
         self.写结果(码)
 
     def 写结果(self, 码):
-        try:
-            (记录目录 / f"{self.id}.json").write_text(json.dumps({
-                "id": self.id,
-                "任务": self.任务.get("名"),
-                "号": self.任务.get("号"),
-                "来源": self.任务.get("来源") or "",
-                "开始": time.strftime("%F %T", time.localtime(self.开始)),
-                "结束": time.strftime("%F %T"),
-                "退出码": 码,
-                "需介入": self.需介入,
-                "自愈": self.自愈,
-                "事件": self.事件,
-            }, ensure_ascii=False, indent=1), encoding="utf-8")
-        except OSError:
-            pass
-
-
-class 跟日志:
-    """只读新增行；日志被轮转/截断时从头再读。"""
-
-    def __init__(self, path):
-        self.path = Path(path) if path else None
-        self.pos = 0
-        self.ino = None
-        if self.path and self.path.exists():
-            try:
-                st = self.path.stat()
-                self.ino = st.st_ino
-                self.pos = st.st_size
-            except OSError:
-                pass
-
-    def 读(self):
-        if not self.path or not self.path.exists():
-            return []
-        try:
-            st = self.path.stat()
-            if self.ino != st.st_ino or st.st_size < self.pos:
-                self.ino, self.pos = st.st_ino, 0
-            if st.st_size == self.pos:
-                return []
-            # 必须按字节读：文本模式的 tell() 是编码 cookie，和文件大小不是一个坐标系，
-            # 混着用会把同一行读两遍（早期版本就踩过）。
-            with self.path.open("rb") as fh:
-                fh.seek(self.pos)
-                data = fh.read()
-                self.pos = fh.tell()
-        except OSError:
-            return []
-        return data.decode("utf-8", "replace").splitlines()
+        state.write_json(self.目录 / f"{self.id}.json", {
+            "id": self.id,
+            "任务": self.任务.get("名"),
+            "号": self.任务.get("号"),
+            "来源": self.任务.get("来源") or "",
+            "开始": time.strftime("%F %T", time.localtime(self.开始)),
+            "结束": time.strftime("%F %T"),
+            "退出码": 码,
+            "需介入": self.需介入,
+            "自愈": self.自愈,
+            "事件": self.事件,
+        })
 
 
 def 连页面():
+    """连 9222/9223 上的页面；连不上返回 None（不是错误，下一轮再试）。"""
     try:
-        import 画面
-        return 画面.连()
+        return cdp.connect()
     except Exception:
         return None
 
 
 def 有视频(ws):
     """页面上还有云游戏的 <video> 吗：白屏/崩掉时没有。"""
-    import 画面
+    if ws is None:
+        return False
     try:
-        r = 画面._call(ws, 91, "Runtime.evaluate", {
-            "expression": "!!document.querySelector('video')", "returnByValue": True})
-        return bool(r.get("result", {}).get("value"))
+        return bool(ws.evaluate("!!document.querySelector('video')"))
     except Exception:
         return False
 
@@ -279,30 +313,43 @@ def 自愈(记录器, 动作, ws):
     """白名单里的机械动作。返回 (成功, 说明)。"""
     if 记录器.自愈.count(动作) >= 最多自愈:
         return False, "同一动作已试满"
+    if 动作 == "等":
+        return True, "先等它自己走"
     if 动作 == "Escape":
         # 局内（恢复的中断对局、选择/战斗界面）点画面底部没用，ESC 才退得回大世界。
+        临时 = None
         try:
-            import 画面
-            ok, 原因 = 画面.按键("Escape")
+            if ws is None:
+                临时 = 连页面()
+                ws = 临时
+            if ws is None:
+                return False, "连不上 9222"
+            ok, 原因 = ws.press_key("Escape")
             if not ok:
                 return False, f"按键失败：{原因}"
             记录器.自愈.append(动作)
             return True, "按了 Escape"
         except Exception as e:
             return False, f"按键失败：{e}"
+        finally:
+            if 临时 is not None:
+                临时.close()
     if 动作 == "重开页面":
-        import 画面
-        ws = ws or 连页面()
-        if not ws:
-            return False, "连不上 9222"
+        临时 = None
         try:
-            画面._call(ws, 92, "Page.reload", {"ignoreCache": False})
+            if ws is None:
+                临时 = 连页面()
+                ws = 临时
+            if ws is None:
+                return False, "连不上 9222"
+            ws.call("Page.reload", {"ignoreCache": False})
             记录器.自愈.append(动作)
             return True, "已刷新页面"
         except Exception as e:
             return False, f"刷新失败：{e}"
-    if 动作 == "等":
-        return True, "先等它自己走"
+        finally:
+            if 临时 is not None:
+                临时.close()
     return False, "不认识的动作"
 
 
@@ -311,112 +358,110 @@ def _收到停止(*_):
     停止请求 = True
 
 
-def main():
+def _采样(记录器, 日志, 状态, 去重, args, ws, 任务):
+    """跑一轮采样：读新行 → 归类/去重/自愈 → 端口/停滞检查。返回新的 ws。"""
+    for line in (日志.read_new() if 日志 else []):
+        状态.有输出(time.time())
+        for pat, 类型, 处置 in 特征:
+            if not pat.search(line):
+                continue
+            if not 去重.命中(类型, line):
+                break
+            if 处置 == "人":
+                # 要人自己会记一条；不要在前面再记一遍，否则同一行出现两次。
+                记录器.要人(类型, 洗一行(line)[:160])
+            else:
+                记录器.加(类型, 洗一行(line)[:200])
+                if 处置 != "等" and not args.只观察:
+                    ok, 细节 = 自愈(记录器, 处置, ws)
+                    记录器.加("自愈", f"{处置}：{细节}", 处置, "成功" if ok else "失败")
+                    if not ok:
+                        记录器.要人(类型, f"{洗一行(line)[:120]}（机械自愈没成：{细节}）")
+                    if not ok and ws is not None:
+                        # 连接可能已经坏了：丢掉，下一轮重连，别一直拿死连接重试。
+                        ws.close()
+                        ws = None
+            if ws is None:
+                ws = 连页面()
+            break
+
+    if ws is None:
+        ws = 连页面()
+    if ws is None and 进程在(任务.get("pid")) and 状态.该报端口(time.time()):
+        记录器.加("端口", "连不上 9222，可能刚重启；继续等")
+
+    if 状态.该报停滞(time.time()):
+        if args.只观察:
+            记录器.加("停滞", f"日志 {状态.停滞秒} 秒没新行")
+        elif ws and not 有视频(ws):
+            # 没有 <video> 多半是断连/被送走，刷新等于把会话直接结束，交给人。
+            记录器.要人("断连", "日志没动静，页面也没有 <video>（疑似断连，未刷新）")
+        elif ws:
+            ok, 细节 = 自愈(记录器, "重开页面", ws)
+            记录器.加("自愈", f"页面黑屏但还有视频，刷新：{细节}", "重开页面", "成功" if ok else "失败")
+            if not ok:
+                记录器.要人("停滞", f"日志没动静，刷新也没成（{细节}）")
+        else:
+            记录器.加("停滞", f"日志 {状态.停滞秒} 秒没新行，先等")
+            记录器.要人("停滞", f"日志 {状态.停滞秒} 秒没新行，看不出卡在哪")
+    return ws
+
+
+def main(argv=None, p=None):
     ap = argparse.ArgumentParser(description="跟着一次运行，记录并做机械自愈")
     sub = ap.add_subparsers(dest="动作", required=True)
-    p = sub.add_parser("attach", help="跟着现在这次运行")
-    p.add_argument("--间隔", type=int, default=20, help="采样间隔秒（默认 20）")
-    p.add_argument("--只观察", action="store_true", help="不做任何点击")
+    p_attach = sub.add_parser("attach", help="跟着现在这次运行")
+    p_attach.add_argument("--间隔", type=int, default=20, help="采样间隔秒（默认 20）")
+    p_attach.add_argument("--只观察", action="store_true", help="不做任何点击")
     sub.add_parser("status", help="现在有没有陪跑")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
+    P = p or paths.default()
     if args.动作 == "status":
-        return 说状态()
+        return 说状态(P)
 
-    任务 = 读当前任务()
+    任务 = 读当前任务(P)
     if not 任务:
         print("没有在跑的任务。先开始一个，再点「AI 陪跑」。")
         return 2
-    记录器 = 记录(任务)
+    记录器 = 记录(任务, P.private / "介入记录", P.companion)
     print(f"陪跑开始：{任务.get('名')}（pid {任务.get('pid')}，"
           f"{'只观察' if args.只观察 else '可机械自愈'}）", flush=True)
 
     signal.signal(signal.SIGTERM, _收到停止)
     signal.signal(signal.SIGINT, _收到停止)
 
-    日志 = 跟日志(任务.get("日志"))
-    上次有输出 = time.time()
+    日志 = logs.Follower(任务["日志"]) if 任务.get("日志") else None
+    if 日志 is not None:
+        # 只报 attach 之后的新行：之前的日志不是这次陪跑的证据。
+        日志.skip_to_end()
+    状态 = 陪跑状态(time.time())
+    去重 = 去重器()
     ws = None
-    已报 = set()
-    已报停滞 = False
-    # 9222 刚起浏览器时本来就连不上，先给 90 秒宽限；之后每 10 分钟最多提一次。
-    端口静默到 = time.time() + 90
-    上次端口报 = 0.0
 
     记录器.加("开始", f"跟着 {任务.get('名')} 跑，间隔 {args.间隔}s")
 
     while not 停止请求:
         if not 进程在(任务.get("pid")):
             break
-
-        for line in 日志.读():
-            上次有输出 = time.time()
-            已报停滞 = False
-            for pat, 类型, 处置 in 特征:
-                if not pat.search(line):
-                    continue
-                key = (类型, line[:60])
-                if key in 已报:
-                    break
-                已报.add(key)
-                if 处置 == "人":
-                    # 要人自己会记一条；不要在前面再记一遍，否则同一行出现两次。
-                    记录器.要人(类型, 洗一行(line)[:160])
-                else:
-                    记录器.加(类型, 洗一行(line)[:200])
-                    if 处置 != "等" and not args.只观察:
-                        ok, 细节 = 自愈(记录器, 处置, ws)
-                        记录器.加("自愈", f"{处置}：{细节}", 处置, "成功" if ok else "失败")
-                        if not ok:
-                            记录器.要人(类型, f"{洗一行(line)[:120]}（机械自愈没成：{细节}）")
-                ws = 连页面() or ws
-                break
-
-        if not ws:
-            ws = 连页面()
-        if not ws and 进程在(任务.get("pid")) and time.time() > 端口静默到 \
-                and time.time() - 上次端口报 > 600:
-            上次端口报 = time.time()
-            记录器.加("端口", "连不上 9222，可能刚重启；继续等")
-
-        if time.time() - 上次有输出 > 停滞秒 and not 已报停滞:
-            已报停滞 = True
-            上次有输出 = time.time()
-            if args.只观察:
-                记录器.加("停滞", f"日志 {停滞秒} 秒没新行")
-            elif ws and not 有视频(ws):
-                # 没有 <video> 多半是断连/被送走，刷新等于把会话直接结束，交给人。
-                记录器.要人("断连", f"日志没动静，页面也没有 <video>（疑似断连，未刷新）")
-            elif ws:
-                ok, 细节 = 自愈(记录器, "重开页面", ws)
-                记录器.加("自愈", f"页面黑屏但还有视频，刷新：{细节}", "重开页面", "成功" if ok else "失败")
-                if not ok:
-                    记录器.要人("停滞", f"日志没动静，刷新也没成（{细节}）")
-            else:
-                记录器.加("停滞", f"日志 {停滞秒} 秒没新行，先等")
-                记录器.要人("停滞", f"日志 {停滞秒} 秒没新行，看不出卡在哪")
-
+        ws = _采样(记录器, 日志, 状态, 去重, args, ws, 任务)
         try:
             time.sleep(max(5, args.间隔))
         except InterruptedError:
             break
 
-    码 = None
-    try:
-        d = json.loads((HERE / ".当前任务.json").read_text(encoding="utf-8"))
-        if d.get("pid") == 任务.get("pid"):
-            码 = d.get("码")
-    except (OSError, ValueError):
-        pass
+    码 = 读退出码(P, 任务)
     记录器.收尾(码)
+    if ws is not None:
+        ws.close()
     print("陪跑结束。记录：" + str(记录器.md))
     return 0
 
 
-def 说状态():
-    try:
-        d = json.loads(状态文件.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+def 说状态(p=None):
+    P = p or paths.default()
+    d = state.read_object(P.companion)
+    if not d:
         print("现在没有陪跑。")
         return 0
     # 收尾后状态就是「收工」；没等到收尾的，10 分钟没更新也算结束。
@@ -434,4 +479,10 @@ def 说状态():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as e:      # 文档承诺「3 = 陪跑自己出错」，别让堆栈直接糊给用户
+        print(f"[陪跑失败] {e}", flush=True)
+        raise SystemExit(3)
