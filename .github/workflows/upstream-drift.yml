@@ -24,7 +24,7 @@ jobs:
           python-version: "3.12"
 
       - name: 查漂移
-        id: 查
+        id: drift
         run: |
           set -euo pipefail
           python3 运行时/查上游.py --json > /tmp/drift.json
@@ -32,7 +32,7 @@ jobs:
           echo "drift=$(python3 -c 'import json;print(str(json.load(open("/tmp/drift.json"))["drift"]).lower())')" >> "$GITHUB_OUTPUT"
 
       - name: 有漂移就开 issue（已有 open issue 就追加评论）
-        if: steps.查.outputs.drift == 'true'
+        if: steps.drift.outputs.drift == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
