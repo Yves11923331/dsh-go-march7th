@@ -14,16 +14,40 @@ const TASKS_FILE = path.join(RUNS, 'tasks.json')
 /** 控制台访问码落盘（0600）：控制台已在跑时，插件还要能重建带码的登录页地址。 */
 const CONSOLE_TOKEN_FILE = path.join(RUNS, 'console.token')
 
-const 仓库候选 = [
-  () => process.env.M7A_DIR,
-  () => '/root/workspace/dsh-go-march7th',
-  () => path.join(homedir(), 'workspace', 'dsh-go-march7th'),
-  () => process.cwd(),
-]
+/** 插件在 `<repo>/插件/dsh-go-march7th/`（lib 的上一级）：再往上两级就是仓库根。
+ *  插件被软链进 profile 时 import.meta.dirname 仍是仓库里的真实路径，所以这条最可靠。
+ *  从 npm 装到 profile 里时它推出来的不是仓库，会自然落到后面的通用候选。 */
+function 插件所在仓库(pluginRoot) {
+  return path.resolve(pluginRoot, '..', '..')
+}
 
-/** 找 dsh-go-march7th 仓库；找到后连带选一个能用的 Python。 */
-export function findRepo() {
-  for (const 取 of 仓库候选) {
+/** 找仓库的候选顺序。导出只为测试；正常调用不用传参。
+ *  这里的选项都可注入，测试才能不碰真实用户目录。 */
+export function 仓库候选({
+  env = process.env,
+  home = homedir(),
+  cwd = process.cwd(),
+  pluginRoot = PLUGIN_ROOT,
+} = {}) {
+  return [
+    () => env.M7A_DIR,
+    () => 插件所在仓库(pluginRoot),
+    () => path.join(home, 'workspace', 'dsh-go-march7th'),
+    () => cwd,
+  ]
+}
+
+/** 找 dsh-go-march7th 仓库；找到后连带选一个能用的 Python。
+ *  顺序：M7A_DIR → 插件位置推断 → 通用安装位置 → 当前目录。
+ *  不写死任何用户名路径。 */
+export function findRepo(选项 = {}) {
+  const {
+    env = process.env,
+    home = homedir(),
+    cwd = process.cwd(),
+    pluginRoot = PLUGIN_ROOT,
+  } = 选项
+  for (const 取 of 仓库候选({ env, home, cwd, pluginRoot })) {
     let dir
     try {
       dir = 取()
@@ -32,16 +56,16 @@ export function findRepo() {
     }
     if (typeof dir !== 'string' || dir === '') continue
     if (!existsSync(path.join(dir, '运行时', '跑任务.py'))) continue
-    return { dir, py: pythonFor(dir) }
+    return { dir, py: pythonFor(dir, env, home) }
   }
   return null
 }
 
-function pythonFor(dir) {
+function pythonFor(dir, env = process.env, home = homedir()) {
   const 候选 = [
-    process.env.M7A_PYTHON,
+    env.M7A_PYTHON,
     path.join(dir, '.venv', 'bin', 'python3'),
-    path.join(homedir(), '.venv-dsh-go-march7th', 'bin', 'python3'),
+    path.join(home, '.venv-dsh-go-march7th', 'bin', 'python3'),
   ]
   for (const py of 候选) {
     if (typeof py === 'string' && py !== '' && existsSync(py)) return py
@@ -147,8 +171,9 @@ function clearConsoleToken() {
  * 跑任务.py 用 flock 锁文件表示「正在跑」，里面写的是 pid。
  * 这里只拿 pid 做事（发 SIGTERM）；**在不在跑**由 面板.py 的 flock 判，
  * 不再靠文件内容猜——锁文件可能被截空，旧 pid 也可能被系统复用。
+ * 读 /proc 的那一步可注入（第二个参数），测试用它代替真实 /proc。
  */
-export function readLockPid(dir) {
+export function readLockPid(dir, 读命令 = 读进程命令) {
   let pid
   try {
     pid = Number.parseInt(readFileSync(path.join(dir, '运行时', '.运行锁'), 'utf8').trim(), 10)
@@ -157,11 +182,15 @@ export function readLockPid(dir) {
   }
   if (!Number.isFinite(pid) || pid <= 0) return null
   try {
-    const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ')
+    const cmd = String(读命令(pid))
     return cmd.includes('跑任务.py') ? pid : null
   } catch {
     return null
   }
+}
+
+function 读进程命令(pid) {
+  return readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ')
 }
 
 function q(s) {
@@ -293,13 +322,16 @@ export function stopConsole() {
   return n
 }
 
-export function tasksCache() {
-  const v = readJson(TASKS_FILE, null)
+/** 任务表缓存。文件路径可注入（测试用临时文件，别动真实 runs/）。 */
+export function tasksCache(file = TASKS_FILE) {
+  const v = readJson(file, null)
   return Array.isArray(v) ? v : null
 }
 
-export function updateTasks(tasks) {
-  if (Array.isArray(tasks) && tasks.length > 0) writeJson(TASKS_FILE, tasks)
+/** 任务表只能被非空数组覆盖：面板偶尔返回空表时，保留上一次能用的。 */
+export function updateTasks(tasks, file = TASKS_FILE) {
+  if (Array.isArray(tasks) && tasks.length > 0) return writeJson(file, tasks)
+  return false
 }
 
 

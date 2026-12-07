@@ -110,7 +110,11 @@ export function 截(s, n = 24) {
 }
 
 export function 时间差(ts, w) {
-  const min = Math.floor((Date.now() - ts * 1000) / 60000)
+  // at 是秒（int(time.time())）；缺失 / 空串 / 非数字 / 未来时间（时钟回拨）都按「刚刚」，
+  // 以前会算成 NaN，显示「NaN 天前」。
+  const 秒 = Number(ts)
+  if (!Number.isFinite(秒) || 秒 <= 0) return w.justNow
+  const min = Math.floor((Date.now() - 秒 * 1000) / 60000)
   if (min < 1) return w.justNow
   if (min < 60) return `${min}${w.minAgo}`
   const h = Math.floor(min / 60)
@@ -119,6 +123,8 @@ export function 时间差(ts, w) {
 }
 
 export function 结果文案(code, w) {
+  // 读不到退出码（旧状态文件 / 字段缺失）不是「退出码 NaN」。
+  if (!Number.isFinite(code)) return w.unknown
   switch (code) {
     case 0: return w.ok
     case 3: return w.failed
@@ -145,7 +151,8 @@ export function 登录文案(snap, w) {
 export function 存储文案(snap, w) {
   const s = snap?.storage
   if (!s) return '—'
-  return `${w.shots} ${s.shotsMB}MB · ${w.cache} ${s.cacheMB}MB`
+  const mb = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0)
+  return `${w.shots} ${mb(s.shotsMB)}MB · ${w.cache} ${mb(s.cacheMB)}MB`
 }
 
 /**
@@ -203,7 +210,7 @@ export function 状态(snap, w) {
   // 兜底：任何路径都不许让「待扫码」压过已经确认的登录态。
   if (hintKind === 'login' && 已登录) hintKind = ''
   // 陪跑卡住比「在跑」更该被看见：状态条变黄，点开有求助简报。
-  if (陪跑需介入()) hintKind = 'help'
+  if (陪跑需介入(snap)) hintKind = 'help'
 
   return {
     running,
@@ -254,13 +261,16 @@ function 建议文案(snap, ctx) {
   return ''
 }
 
-/** 陪跑写下的求助标记：10 分钟没更新就当它已经结束。 */
-function 陪跑需介入() {
+/** 陪跑写下的求助标记：10 分钟没更新就当它已经结束。
+ *  仓库取自快照（`snap.repo` 就是 面板.py 读的那一份所在的仓库），
+ *  不再自己 `findRepo()`：否则状态说 A 仓库、求助标记却读了 B 仓库。 */
+function 陪跑需介入(snap) {
+  const dir = typeof snap?.repo === 'string' && snap.repo !== '' ? snap.repo : (findRepo()?.dir ?? '')
+  if (!dir) return false
   try {
-    const repo = findRepo()
-    if (!repo) return false
-    const d = JSON.parse(readFileSync(path.join(repo.dir, '运行时', '.陪跑.json'), 'utf8'))
-    return d?.状态 === '需介入' && Date.now() / 1000 - (d.更新 || 0) < 600
+    const d = JSON.parse(readFileSync(path.join(dir, '运行时', '.陪跑.json'), 'utf8'))
+    const 更新 = Number(d?.更新)
+    return d?.状态 === '需介入' && Number.isFinite(更新) && Date.now() / 1000 - 更新 < 600
   } catch {
     return false
   }

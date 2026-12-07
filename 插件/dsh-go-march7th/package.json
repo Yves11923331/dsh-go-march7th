@@ -6,6 +6,9 @@
   "description": "三月七控制台：在 dsh-go 原生面板里跑/看/停 运行时/跑任务.py，不经过模型。",
   "type": "module",
   "main": "lib/index.js",
+  "scripts": {
+    "test": "node --test"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

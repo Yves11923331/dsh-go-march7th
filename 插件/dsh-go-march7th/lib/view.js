@@ -1,6 +1,7 @@
 // 面板视图：只画结构，动态文字一律绑定 data.*，由 index.js 推送。
 // 用视图 v1，老 App 也能画；不写样式，交给 App 决定。
-const WORDS = {
+// WORDS 导出只为测试（中英文案键必须一一对应），业务代码请用 words(caps)。
+export const WORDS = {
   zh: {
     title: '三月七控制台',
     status: '状态', last: '最近', login: '登录', storage: '占用',
