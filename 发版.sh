@@ -2,8 +2,10 @@
 # 发版一条命令：前置检查 → 全量检查 → 改版本 → 写 CHANGELOG → 提交 → tag
 #              → push → GitHub Release → npm → 回读核对
 #
-#   bash 发版.sh 0.5.0-beta.6            # 真发
+#   bash 发版.sh 0.5.0-beta.6            # 真发（变更说明从提交标题自动生成）
 #   bash 发版.sh 0.5.0-beta.6 --干跑      # 只检查 + 打印计划，不改任何东西
+#   bash 发版.sh 0.5.0 --正文=notes.md   # 稳定版：手写变更说明，直接用这份
+#                                        #   （自动生成只列提交标题，稳定版通常要人写）
 #
 # 为什么要有它：版本号只在 插件/dsh-go-march7th/package.json 里，靠人记就会漏。
 # 2026-12-07 就漏过一次：beta.4 发布之后又改了代码，版本号没跟上，
@@ -36,14 +38,22 @@ die() { echo "✗ $*" >&2; exit 1; }
 say() { echo "==> $*"; }
 sub() { echo "  · $*"; }
 
-VER="${1:-}"
-[ -z "$VER" ] && usage 1
+VER=""
+NOTES=""
 DRY=0
-case "${2:-}" in
-  --干跑|--dry-run) DRY=1 ;;
-  "") ;;
-  *) echo "不认识的参数：$2" >&2; usage 1 ;;
-esac
+for arg in "$@"; do
+  case "$arg" in
+    --干跑|--dry-run) DRY=1 ;;
+    --正文=*) NOTES="${arg#--正文=}" ;;
+    -*) echo "不认识的参数：$arg" >&2; usage 1 ;;
+    *) if [ -z "$VER" ]; then VER="$arg"; else echo "多余的参数：$arg" >&2; usage 1; fi ;;
+  esac
+done
+[ -z "$VER" ] && usage 1
+if [ -n "$NOTES" ]; then
+  [ -f "$NOTES" ] || die "找不到变更说明文件：$NOTES"
+  NOTES=$(cd "$(dirname "$NOTES")" && pwd)/$(basename "$NOTES")
+fi
 
 # ---------- 1. 前置检查：不该发的时候早停，别做到一半 ----------
 say "1/8 前置检查"
@@ -114,13 +124,17 @@ sub "$PKG_JSON → $VER"
 
 LAST_TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo "")
 RANGE="${LAST_TAG:+$LAST_TAG..}HEAD"
-python3 - "$CHANGELOG" "$VER" "$MARKER" "$RANGE" <<'PY'
+python3 - "$CHANGELOG" "$VER" "$MARKER" "$RANGE" "${NOTES:-}" <<'PY'
 import subprocess, sys, datetime, pathlib
 路径, 版本, 标记, 范围 = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-提交 = subprocess.run(["git", "log", "--no-merges", "--format=- %s", 范围],
-                    capture_output=True, text=True).stdout.strip()
+正文文件 = sys.argv[5] if len(sys.argv) > 5 else ""
+if 正文文件:
+    正文 = pathlib.Path(正文文件).read_text(encoding="utf-8").strip()
+else:
+    正文 = subprocess.run(["git", "log", "--no-merges", "--format=- %s", 范围],
+                        capture_output=True, text=True).stdout.strip()
 节 = f"## v{版本} · {datetime.date.today().isoformat()}\n\n"
-节 += (提交 if 提交 else "- （这一版没有新提交）") + "\n"
+节 += (正文 if 正文 else "- （这一版没有新提交）") + "\n"
 原文 = pathlib.Path(路径).read_text(encoding="utf-8")
 if 标记 not in 原文:
     sys.exit(f"{路径} 里找不到标记行：{标记}")
@@ -145,6 +159,9 @@ sub "origin/main = $(git rev-parse --short HEAD)，tag $TAG 已推"
 
 # ---------- 6. GitHub Release ----------
 say "6/8 创建 GitHub Release"
+if [ -n "$NOTES" ]; then
+  cp "$NOTES" /tmp/发版正文.md
+else
 python3 - "$CHANGELOG" "$VER" >/tmp/发版正文.md <<'PY'
 import pathlib, sys
 路径, 版本 = sys.argv[1], sys.argv[2]
@@ -163,6 +180,7 @@ for l in 行[开始 + 1:]:
     正文.append(l)
 print("\n".join(正文).strip())
 PY
+fi
 RELEASE_FLAG=""
 [ "$PRE" = 1 ] && RELEASE_FLAG="--prerelease"
 # shellcheck disable=SC2086

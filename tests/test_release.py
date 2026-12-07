@@ -36,6 +36,12 @@ class ReleaseAssetsTest(unittest.TestCase):
         脚本 = (REPO / "发版.sh").read_text(encoding="utf-8")
         self.assertIn('[ "$BRANCH" = main ]', 脚本)
 
+    def test_release_script_accepts_handwritten_notes(self):
+        """稳定版的变更说明是人写的：脚本必须支持 --正文=文件，否则只能发自动提交列表。"""
+        脚本 = (REPO / "发版.sh").read_text(encoding="utf-8")
+        self.assertIn("--正文=*)", 脚本)
+        self.assertIn('cp "$NOTES" /tmp/发版正文.md', 脚本)
+
     def test_shell_and_workflows_use_ascii_identifiers(self):
         """bash 不认中文标识符：`包名=xxx` 会被当成命令，一跑就 127。
 
