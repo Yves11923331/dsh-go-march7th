@@ -55,7 +55,6 @@ class LoadTest(unittest.TestCase):
         self.assertTrue(cfg.chromium.exists())
         self.assertEqual(cfg.shot_limit_mb, 10.0)
         self.assertEqual(cfg.path_issues(), [])
-        self.assertEqual(cfg.as_legacy()["三月七目录"], str(cfg.m7a_dir))
 
     def test_missing_file_says_how_to_copy(self):
         self.cfg_path.unlink()
@@ -88,6 +87,14 @@ class LoadTest(unittest.TestCase):
         self.assertIsNone(cfg)
         self.assertTrue(issues)
         self.assertEqual(warnings, [])
+
+    def test_load_optional_missing_keys_are_short_names(self):
+        self.cfg_path.write_text("chromium: /a\n", encoding="utf-8")
+        cfg, issues, _ = config.load_optional(paths=self.paths)
+        self.assertIsNone(cfg)
+        self.assertIn("chromedriver", issues)
+        self.assertIn("三月七目录", issues)
+        self.assertNotIn("缺少：", " ".join(issues))
 
     def test_load_optional_ok(self):
         cfg, issues, _ = config.load_optional(paths=self.paths)

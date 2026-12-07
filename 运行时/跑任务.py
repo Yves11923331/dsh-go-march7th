@@ -66,9 +66,10 @@ def _装信号处理() -> None:
             pass
 
 
-def 写状态(**kw) -> None:
-    """把当前任务写进 .当前任务.json（原子替换）。写坏了不影响跑任务。"""
-    state.JsonStore(P.task_state).update(**kw)
+def 写开始(task, 日志: Path, 来源: str) -> None:
+    state.TaskState(P.task_state).begin(
+        no=task.no, name=task.name, task_id=task.task_id, pid=os.getpid(),
+        started=int(time.time()), source=来源, log=str(日志), argv=sys.argv[1:])
 
 
 def 拿锁() -> locks.RunLock:
@@ -249,8 +250,7 @@ def main() -> int:
         P.ensure_runtime()
         P.logs.mkdir(parents=True, exist_ok=True)
         日志 = P.logs / f"{time.strftime('%m%d-%H%M')}-{task.task_id}.log"
-        写状态(号=task.no, 名=task.name, id=task.task_id, pid=os.getpid(),
-               开始=int(time.time()), 来源=args.来源, 日志=str(日志), 参数=sys.argv[1:])
+        写开始(task, 日志, args.来源)
         状态已开始 = True
 
         with open(日志, "w", encoding="utf-8") as fh:

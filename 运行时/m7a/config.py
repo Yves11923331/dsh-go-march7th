@@ -8,10 +8,8 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Mapping
-
 from . import paths as paths_mod
 
 # 磁盘上的中文键 → 代码里的属性名。改键名是破坏性变更，只改这里不够，
@@ -36,6 +34,14 @@ class ConfigError(RuntimeError):
     """用户能看懂的配置错误（不带堆栈）。"""
 
 
+class MissingKeys(ConfigError):
+    """文件在、但必需的键没填。单独一个类型，面板才能显示短键名而不是整句话。"""
+
+    def __init__(self, path: Path, keys: list[str]) -> None:
+        self.keys = keys
+        super().__init__(f"{path.name} 里缺少：{', '.join(keys)}（对着 example 补上）")
+
+
 @dataclass(frozen=True, slots=True)
 class Config:
     chromium: Path
@@ -44,12 +50,7 @@ class Config:
     backup: Path
     m7a_dir: Path
     shot_limit_mb: float = DEFAULT_SHOT_LIMIT_MB
-    raw: Mapping[str, str] = field(default_factory=dict, repr=False)
     warnings: tuple[str, ...] = ()
-
-    # -- 兼容旧脚本的字典访问：conf["chromium"] / conf.get("登录态备份") --
-    def as_legacy(self) -> dict[str, str]:
-        return dict(self.raw)
 
     def path_issues(self) -> list[str]:
         """硬依赖路径不存在时的提示，给面板「还差几项」用。"""
@@ -128,7 +129,7 @@ def load(path: str | Path | None = None, *, paths: paths_mod.Paths | None = None
     raw = parse_flat(text)
     missing = [k for k in REQUIRED if not raw.get(k)]
     if missing:
-        raise ConfigError(f"{p.name} 里缺少：{', '.join(missing)}（对着 example 补上）")
+        raise MissingKeys(p, missing)
 
     warnings: list[str] = []
     limit = DEFAULT_SHOT_LIMIT_MB
@@ -152,7 +153,6 @@ def load(path: str | Path | None = None, *, paths: paths_mod.Paths | None = None
         backup=path_of("登录态备份"),
         m7a_dir=path_of("三月七目录"),
         shot_limit_mb=limit,
-        raw=raw,
         warnings=tuple(warnings),
     )
 
@@ -168,27 +168,10 @@ def load_optional(path: str | Path | None = None,
         return None, [f"缺少 {p.name}"], []
     try:
         cfg = load(p, paths=paths)
+    except MissingKeys as exc:
+        return None, list(exc.keys), []
     except ConfigError as exc:
         return None, [str(exc)], []
     issue = cfg.path_issues()
     return cfg, issue, list(cfg.warnings)
 
-
-def from_mapping(values: Mapping[str, str]) -> Config:
-    """测试/迁移用：从已经解析好的字典造 Config。"""
-    missing = [k for k in REQUIRED if not values.get(k)]
-    if missing:
-        raise ConfigError(f"缺少：{', '.join(missing)}")
-    return Config(
-        chromium=Path(values["chromium"]),
-        chromedriver=Path(values["chromedriver"]),
-        profile=Path(values["浏览器profile"]),
-        backup=Path(values["登录态备份"]),
-        m7a_dir=Path(values["三月七目录"]),
-        shot_limit_mb=float(values.get("截图上限MB", DEFAULT_SHOT_LIMIT_MB)),
-        raw=dict(values),
-    )
-
-
-def describe_missing(items: Iterable[str]) -> str:
-    return "、".join(items)

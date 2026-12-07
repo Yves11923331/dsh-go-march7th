@@ -25,12 +25,6 @@ def _paths(p: paths.Paths | None = None) -> paths.Paths:
     return p or paths.default()
 
 
-def 读配置(p: paths.Paths | None = None):
-    """兼容旧调用：返回 (config 或 None, 缺项)。新代码请用 m7a.config。"""
-    cfg, missing, _warnings = confmod.load_optional(paths=_paths(p))
-    return cfg, missing
-
-
 def 体积MB(path: Path | None, deadline: float | None = None) -> float:
     """目录体积（MB）；给截止时间，避免大 profile 拖住面板。"""
     if path is None or not path.exists():
