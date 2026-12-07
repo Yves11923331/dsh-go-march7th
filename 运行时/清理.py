@@ -217,17 +217,23 @@ def main():
                   上游 / "userdata" / "logs" / "runs"):
             freed += 清目录(d, 后缀, limit, args.keep_min, args.dry)[1]
 
+    跳过缓存 = False
     if 含缓存:
         在跑 = 浏览器在跑()
         if 在跑:
+            跳过缓存 = True
             print(f"  跳过浏览器缓存：浏览器正在跑（pid {', '.join(在跑)}），"
                   f"清缓存会把它弄崩，跑完再来。")
         else:
             for sub in 缓存子目录 + 缓存文件:
                 freed += 清整个目录(profile / sub, args.dry)
 
-    print(f"合计释放 {freed / 1024 / 1024:.1f}MB"
-          f"{'（干跑，未真删）' if args.dry else ''}")
+    注 = ""
+    if args.dry:
+        注 = "（干跑，未真删）"
+    elif freed <= 0:
+        注 = "（浏览器在跑，缓存已跳过）" if 跳过缓存 else "（都没超过上限，没有可删的）"
+    print(f"合计释放 {freed / 1024 / 1024:.1f}MB{注}")
     return 0
 
 

@@ -576,8 +576,14 @@ function 清理(preset) {
           return { toast: 截(s.storageText, 40), patch: 文本组(s) }
         }
         const m = r.out.match(/合计释放\s*([\d.]+)MB/)
+        const mb = m ? Number(m[1]) : 0
+        const skipped = /跳过浏览器缓存/.test(r.out)
+        let msg
+        if (skipped) msg = `${w.cleaned} ${mb.toFixed(1)}MB（浏览器在跑，缓存跳过）`
+        else if (mb > 0.05) msg = `${w.cleaned} ${mb.toFixed(1)}MB`
+        else msg = w.nothingToClean
         return {
-          toast: 截(`${w.cleaned} ${m ? `${m[1]}MB` : ''}`.trim(), 40),
+          toast: 截(msg, 40),
           patch: 文本组(s),
         }
       },
