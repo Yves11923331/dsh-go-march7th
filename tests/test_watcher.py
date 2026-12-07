@@ -150,19 +150,28 @@ class TeamTest(Base):
 
 
 class NoticeTest(Base):
-    def test_notice_polled_every_ten_seconds(self):
+    def test_notice_polled_every_three_seconds(self):
         self.actions.notice = True
         self.fb.tick()
         self.assertEqual(self.actions.notices, 1)
         self.assertTrue(any("我知道了" in s for s in self.said))
 
-        self.clock.advance(5)
+        self.clock.advance(2)
         self.fb.tick()
         self.assertEqual(self.actions.notices, 1)
 
-        self.clock.advance(6)
+        self.clock.advance(2)
         self.fb.tick()
         self.assertEqual(self.actions.notices, 2)
+
+    def test_switch_timeout_dismisses_notice_immediately(self):
+        """m7a 正在重试界面切换时，弹窗必须马上清掉，不能等下一轮定时器。"""
+        self.actions.notice = True
+        self.fb.notice_last = self.clock()
+        self.write("2026-12-07 16:05:01 | WARNING | 切换到 差分宇宙-主界面 超时，执行超时操作后重新检测")
+        self.fb.tick()
+        self.assertEqual(self.actions.notices, 1)
+        self.assertTrue(any("我知道了" in s for s in self.said))
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ TEAM_TASKS = ("divergent", "divergentloop")
 class Settings:
     title_retry_s: float = 20.0
     title_max: int = 3
-    notice_every_s: float = 10.0
+    notice_every_s: float = 3.0
     team_quiet_s: float = 90.0          # 「开始对局」后日志安静这么久，按配队页处理（正常加载约 35 秒）
     team_tries: int = 2
     blind_trigger: int = 3
@@ -120,8 +120,17 @@ class Fallback:
             self.team_tries = 0
         elif "检测到" in line and self.team_start:
             self.team_start = None          # 已经进对局了，别再点配队
+        if "超时" in line or "无法切换" in line:
+            # m7a 正在重试界面切换：先把「网络已恢复」这类弹窗清掉，别让它继续挡点击。
+            # 这种日志最多二十秒一条，不用再加节流。
+            self._dismiss()
 
     # -- 动作 --
+    def _dismiss(self) -> None:
+        self.notice_last = self.clock()
+        if self.actions.dismiss_notice():
+            self.say("== 兜底：点了云游戏弹窗里的「我知道了」 ==")
+
     def _title(self) -> None:
         now = self.clock()
         if self.title_count >= self.settings.title_max:
@@ -165,9 +174,7 @@ class Fallback:
         self._read()
         now = self.clock()
         if now - self.notice_last > self.settings.notice_every_s:
-            self.notice_last = now
-            if self.actions.dismiss_notice():
-                self.say("== 兜底：点了云游戏弹窗里的「我知道了」 ==")
+            self._dismiss()
         if (self.team_start is not None and self.task_id in TEAM_TASKS
                 and now - self.team_start > self.settings.team_quiet_s
                 and now - self.last_activity > self.settings.team_quiet_s):
