@@ -99,6 +99,17 @@ class FollowerTest(unittest.TestCase):
             p.write_text("重来\n", encoding="utf-8")
             self.assertEqual(f.read_new(), ["重来"])
 
+    def test_skip_to_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "a.log"
+            p.write_text("旧的一行\n", encoding="utf-8")
+            f = logs.Follower(p)
+            f.skip_to_end()
+            self.assertEqual(f.read_new(), [])
+            with p.open("a", encoding="utf-8") as fh:
+                fh.write("新的\n")
+            self.assertEqual(f.read_new(), ["新的"])
+
     def test_missing_file(self):
         f = logs.Follower("/definitely/not/here.log")
         self.assertEqual(f.read_new(), [])

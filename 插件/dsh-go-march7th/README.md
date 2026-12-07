@@ -141,7 +141,7 @@ Python 同理：`M7A_PYTHON` → 仓库 `.venv` → `~/.venv-dsh-go-march7th` �
 ## 测试
 
 ```sh
-cd 插件/dsh-go-march7th && node --test test/    # 或者 npm test
+cd 插件/dsh-go-march7th && npm test            # node --test，自动发现 test/
 ```
 
 零依赖（只用 `node:test`），只读临时目录：不联网、不跑 Python、不启动 App。
