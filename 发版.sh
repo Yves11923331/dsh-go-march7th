@@ -13,87 +13,93 @@
 #   - tag 只打在 main 上，且 tag == package.json 版本（CI 也会查）
 #   - 带 `-` 的版本是试验版：Release 勾 pre-release，npm 发 beta 标签
 #   - 正式版才动 latest；试验版不许覆盖 latest
+#
+# 变量名一律 ASCII：bash 不认中文标识符，`包名=xxx` 会被当成命令执行。
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel 2>/dev/null)" || {
   echo "不在 git 仓库里" >&2; exit 1; }
 
-包名="dsh-go-march7th"
-包路径="插件/dsh-go-march7th"
-清单="$包路径/package.json"
-公示="https://registry.npmjs.org"
-变更记录="CHANGELOG.md"
-标记="<!-- 新版本插入到这里 -->"
+PKG="dsh-go-march7th"
+PKG_DIR="插件/dsh-go-march7th"
+PKG_JSON="$PKG_DIR/package.json"
+REGISTRY="https://registry.npmjs.org"
+CHANGELOG="CHANGELOG.md"
+MARKER="<!-- 新版本插入到这里 -->"
 
-用法() {
+usage() {
   sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-1}"
 }
 
-版本="${1:-}"
-[ -z "$版本" ] && 用法 1
-干跑=0
+die() { echo "✗ $*" >&2; exit 1; }
+say() { echo "==> $*"; }
+sub() { echo "  · $*"; }
+
+VER="${1:-}"
+[ -z "$VER" ] && usage 1
+DRY=0
 case "${2:-}" in
-  --干跑|--dry-run) 干跑=1 ;;
+  --干跑|--dry-run) DRY=1 ;;
   "") ;;
-  *) echo "不认识的参数：$2" >&2; 用法 1 ;;
+  *) echo "不认识的参数：$2" >&2; usage 1 ;;
 esac
 
-标="==>"
-小="  ·"
-
-失败() { echo "✗ $*" >&2; exit 1; }
-说明() { echo "$标 $*"; }
-
 # ---------- 1. 前置检查：不该发的时候早停，别做到一半 ----------
-说明 "1/8 前置检查"
+say "1/8 前置检查"
 
-[[ "$版本" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.]*)?$ ]] \
-  || 失败 "版本号格式不对：$版本（要 1.2.3 或 1.2.3-beta.1 这种）"
-标签="v$版本"
+[[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.]*)?$ ]] \
+  || die "版本号格式不对：$VER（要 1.2.3 或 1.2.3-beta.1 这种）"
+TAG="v$VER"
 
-当前分支=$(git rev-parse --abbrev-ref HEAD)
-[ "$当前分支" = main ] || 失败 "tag 只打在 main 上，现在在 $当前分支（先合并再发）"
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+[ "$BRANCH" = main ] || die "tag 只打在 main 上，现在在 $BRANCH（先合并再发）"
 
-[ -z "$(git status --porcelain)" ] || 失败 "工作区不干净，先提交或清掉：
+[ -z "$(git status --porcelain)" ] || die "工作区不干净，先提交或清掉：
 $(git status --short)"
 
-git fetch origin main --quiet || 失败 "fetch origin 失败（网络或权限）"
+git fetch origin main --quiet || die "fetch origin 失败（网络或权限）"
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
-  || 失败 "本地 main 和 origin/main 不一致，先 pull/push 对齐再发"
+  || die "本地 main 和 origin/main 不一致，先 pull/push 对齐再发"
 
-git rev-parse -q --verify "refs/tags/$标签" >/dev/null && 失败 "tag $标签 已存在"
+git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && die "tag $TAG 已存在"
 
-旧版本=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$清单")
-[ "$旧版本" != "$版本" ] || 失败 "版本没变，还是 $旧版本"
+OLD=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$PKG_JSON")
+[ "$OLD" != "$VER" ] || die "版本没变，还是 $OLD"
+sub "当前版本 $OLD → $VER（tag $TAG）"
 
-小 "当前版本 $旧版本 → $版本（tag $标签）"
+# 试验版判定：带 `-` 就是
+PRE=0
+case "$VER" in *-*) PRE=1 ;; esac
 
 # npm 上不能已经有这个版本；网络不通就别发（发布会失败，不如早说）
-if npm view "$包名@$版本" version --registry="$公示" >/dev/null 2>&1; then
-  失败 "npm 上已经有 $包名@$版本 了，换个版本号"
+if npm view "$PKG@$VER" version --registry="$REGISTRY" >/dev/null 2>&1; then
+  die "npm 上已经有 $PKG@$VER 了，换个版本号"
 fi
 
 # ---------- 2. 全量检查：和 CI 同一个入口 ----------
-说明 "2/8 全量检查（编译 + 单测 + 插件测试 + 自查）"
+say "2/8 全量检查（编译 + 单测 + 插件测试 + 自查）"
 bash 检查.sh >/tmp/发版检查.log 2>&1 || {
-  tail -30 /tmp/发版检查.log >&2; 失败 "检查没过，日志在 /tmp/发版检查.log"; }
+  tail -30 /tmp/发版检查.log >&2; die "检查没过，日志在 /tmp/发版检查.log"; }
 tail -3 /tmp/发版检查.log | sed 's/^/  │ /'
 
-if [ "$干跑" = 1 ]; then
+if [ "$DRY" = 1 ]; then
   echo
   echo "干跑结束：上面都通过就会做这些"
-  echo "  · 改 $清单 的 version 为 $版本"
-  echo "  · 在 $变更记录 插入新一节（提交列表自动生成）"
-  echo "  · 提交、打 tag $标签、push main + tag"
-  echo "  · gh release（$([ "${版本#*-}" != "$版本" ] && echo pre-release || echo 正式版)）"
-  echo "  · npm publish --tag $([ "${版本#*-}" != "$版本" ] && echo beta || echo latest)"
+  echo "  · 改 $PKG_JSON 的 version 为 $VER"
+  echo "  · 在 $CHANGELOG 插入新一节（提交列表自动生成）"
+  echo "  · 提交、打 tag $TAG、push main + tag"
+  if [ "$PRE" = 1 ]; then
+    echo "  · gh release（pre-release）+ npm publish --tag beta"
+  else
+    echo "  · gh release（正式版）+ npm publish --tag latest"
+  fi
   exit 0
 fi
 
 # ---------- 3. 改版本 + 写 CHANGELOG ----------
-说明 "3/8 改版本号、写 CHANGELOG"
-python3 - "$清单" "$版本" <<'PY'
+say "3/8 改版本号、写 CHANGELOG"
+python3 - "$PKG_JSON" "$VER" <<'PY'
 import json, re, sys
 路径, 新 = sys.argv[1], sys.argv[2]
 原文 = open(路径, encoding="utf-8").read()
@@ -104,11 +110,11 @@ if 次数 != 1:
 json.loads(改后)          # 改完必须是合法 JSON，否则别往下走
 open(路径, "w", encoding="utf-8").write(改后)
 PY
-小 "$清单 → $版本"
+sub "$PKG_JSON → $VER"
 
-上个标签=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo "")
-范围="${上个标签:+$上个标签..}HEAD"
-python3 - "$变更记录" "$版本" "$标记" "$范围" <<'PY'
+LAST_TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo "")
+RANGE="${LAST_TAG:+$LAST_TAG..}HEAD"
+python3 - "$CHANGELOG" "$VER" "$MARKER" "$RANGE" <<'PY'
 import subprocess, sys, datetime, pathlib
 路径, 版本, 标记, 范围 = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 提交 = subprocess.run(["git", "log", "--no-merges", "--format=- %s", 范围],
@@ -122,24 +128,24 @@ if 标记 not in 原文:
 pathlib.Path(路径).write_text(
     前半 + 标记 + "\n\n" + 节 + "\n" + 后半.lstrip("\n"), encoding="utf-8")
 PY
-小 "$变更记录 已插入 v$版本"
+sub "$CHANGELOG 已插入 v$VER"
 
 # ---------- 4. 提交 + tag ----------
-说明 "4/8 提交并打 tag"
+say "4/8 提交并打 tag"
 git add -A
-git commit -q -m "版本：$版本"
-git tag -a "$标签" -m "v$版本"
-小 "$(git log --oneline -1)"
+git commit -q -m "版本：$VER"
+git tag -a "$TAG" -m "v$VER"
+sub "$(git log --oneline -1)"
 
 # ---------- 5. push ----------
-说明 "5/8 push main 与 tag"
-git push origin main --quiet || 失败 "push main 失败"
-git push origin "$标签" --quiet || 失败 "push tag 失败"
-小 "origin/main = $(git rev-parse --short HEAD)，tag $标签 已推"
+say "5/8 push main 与 tag"
+git push origin main --quiet || die "push main 失败"
+git push origin "$TAG" --quiet || die "push tag 失败"
+sub "origin/main = $(git rev-parse --short HEAD)，tag $TAG 已推"
 
 # ---------- 6. GitHub Release ----------
-说明 "6/8 创建 GitHub Release"
-python3 - "$变更记录" "$版本" >/tmp/发版正文.md <<'PY'
+say "6/8 创建 GitHub Release"
+python3 - "$CHANGELOG" "$VER" >/tmp/发版正文.md <<'PY'
 import pathlib, sys
 路径, 版本 = sys.argv[1], sys.argv[2]
 行 = pathlib.Path(路径).read_text(encoding="utf-8").splitlines()
@@ -157,54 +163,54 @@ for l in 行[开始 + 1:]:
     正文.append(l)
 print("\n".join(正文).strip())
 PY
-预发布=""
-[ "${版本#*-}" != "$版本" ] && 预发布="--prerelease"
+RELEASE_FLAG=""
+[ "$PRE" = 1 ] && RELEASE_FLAG="--prerelease"
 # shellcheck disable=SC2086
-gh release create "$标签" --title "$标签" $预发布 --notes-file /tmp/发版正文.md \
-  || 失败 "gh release 失败（tag 已经推上去了，处理完可以重试这一步）"
-小 "Release: $(gh release view "$标签" --json url -q .url 2>/dev/null || echo "$标签")"
+gh release create "$TAG" --title "$TAG" $RELEASE_FLAG --notes-file /tmp/发版正文.md \
+  || die "gh release 失败（tag 已经推上去了，处理完可以重试这一步）"
+sub "Release: $(gh release view "$TAG" --json url -q .url 2>/dev/null || echo "$TAG")"
 
 # ---------- 7. npm ----------
-说明 "7/8 发布到 npm"
-if [ "${版本#*-}" != "$版本" ]; then npm标签=beta; else npm标签=latest; fi
-(cd "$包路径" && npm publish --tag "$npm标签" --registry="$公示" >/tmp/发版npm.log 2>&1) || {
-  tail -15 /tmp/发版npm.log >&2; 失败 "npm publish 失败"; }
+say "7/8 发布到 npm"
+if [ "$PRE" = 1 ]; then NPM_TAG=beta; else NPM_TAG=latest; fi
+(cd "$PKG_DIR" && npm publish --tag "$NPM_TAG" --registry="$REGISTRY" >/tmp/发版npm.log 2>&1) || {
+  tail -15 /tmp/发版npm.log >&2; die "npm publish 失败"; }
 grep -E '^\+ ' /tmp/发版npm.log | sed 's/^/  │ /' || true
-小 "npm tag: $npm标签"
+sub "npm tag: $NPM_TAG"
 
 # ---------- 8. 回读核对 ----------
 # npm 审核后才会出现在 registry 上，可能要几分钟；对着 registry 轮询，不靠本地缓存。
-说明 "8/8 回读核对（npm 可能要一两分钟）"
-python3 - "$包名" "$版本" "$npm标签" "$公示" "$(git rev-parse HEAD)" <<'PY'
+say "8/8 回读核对（npm 可能要一两分钟）"
+python3 - "$PKG" "$VER" "$NPM_TAG" "$REGISTRY" "$(git rev-parse HEAD)" <<'PY'
 import json, sys, time, urllib.error, urllib.request
 包名, 版本, 期望标签, 公示, 本地sha = sys.argv[1:6]
 地址 = f"{公示}/{包名}"
+数据 = None
 最后错误 = ""
-for 次 in range(40):
+for _ in range(40):
     try:
         数据 = json.loads(urllib.request.urlopen(地址, timeout=20).read())
         break
     except (urllib.error.URLError, OSError, ValueError) as e:
         最后错误 = f"{type(e).__name__}: {e}"
-        数据 = None
         time.sleep(15)
 if not 数据:
     sys.exit(f"读不到 npm 元数据：{最后错误}")
 if 版本 not in 数据.get("versions", {}):
     sys.exit(f"npm 上还没有 {包名}@{版本}（发布可能仍在处理，稍后手动核对）")
 信息 = 数据["versions"][版本]
-标签现 = 数据.get("dist-tags", {})
-print(f"  · 版本已上线，gitHead {信息.get('gitHead', '')[:7]}")
-print(f"  · dist-tags: latest={标签现.get('latest')} beta={标签现.get('beta')}")
+标签 = 数据.get("dist-tags", {})
+print(f"  · 版本已上线，gitHead {str(信息.get('gitHead', ''))[:7]}")
+print(f"  · dist-tags: latest={标签.get('latest')} beta={标签.get('beta')}")
 if 信息.get("gitHead") and 信息["gitHead"] != 本地sha:
     sys.exit(f"gitHead 和本地 HEAD 对不上：{信息['gitHead']} != {本地sha}")
-if 标签现.get(期望标签) != 版本:
-    sys.exit(f"dist-tags.{期望标签} 是 {标签现.get(期望标签)}，不是 {版本}")
+if 标签.get(期望标签) != 版本:
+    sys.exit(f"dist-tags.{期望标签} 是 {标签.get(期望标签)}，不是 {版本}")
 print("  · 标签与提交都对得上")
 PY
 
 echo
-echo "发版完成：$标签"
-echo "  GitHub: $(gh release view "$标签" --json url -q .url 2>/dev/null || echo https://github.com/Yves11923331/dsh-go-march7th/releases/tag/$标签)"
-echo "  npm:    $包名@$版本（$npm标签）"
+echo "发版完成：$TAG"
+echo "  GitHub: $(gh release view "$TAG" --json url -q .url 2>/dev/null || echo "https://github.com/Yves11923331/dsh-go-march7th/releases/tag/$TAG")"
+echo "  npm:    $PKG@$VER（$NPM_TAG）"
 echo "  别忘了：把这次发版记进 私人/工作记录.md（不入库）"
