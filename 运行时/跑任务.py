@@ -20,6 +20,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -50,6 +51,20 @@ BROWSER_TAG = "--march-7th-assistant-sr-cloud-game"
 DEBUG_PORT = 9222
 必需键 = ("chromium", "chromedriver", "浏览器profile", "登录态备份", "三月七目录")
 
+# ---- 画面兜底：小助手自己过不去的普通界面 ----
+# 坐标只写「画面比例」，运行时按 innerWidth/innerHeight 换算，不假设 1920×1080。
+兜底 = {
+    "标题页进入": (0.50, 0.958),         # 标题页底部的「点击进入」
+    "配队角色位": [(0.599, 0.888), (0.643, 0.888), (0.688, 0.888), (0.731, 0.888)],
+    "配队角色卡": [(0.054, 0.224), (0.121, 0.224), (0.189, 0.224), (0.256, 0.224)],
+    "配队启动": (0.858, 0.888),          # 「启动「差分宇宙」」
+}
+兜底任务 = ("divergent", "divergentloop")   # 会停在配队页的任务
+配队静默秒 = 90        # 「开始对局」后日志安静这么久，就按配队页处理（正常加载约 35 秒）
+标题页重试秒 = 20      # 同一屏最快多久点一次
+弹窗检查秒 = 10        # 多久看一眼云游戏自己的 DOM 弹窗（「网络已恢复 / 我知道了」）
+标题页最多点 = 3
+配队最多试 = 2
 
 子进程 = {}          # 正在跑的 m7a，收到信号时整组收
 停止请求 = False      # 收尾阶段用：等大厅/预热时也要能被 SIGTERM 打断
@@ -270,6 +285,192 @@ def 等就绪(warm, timeout=600):
     raise 启动失败(f"云游戏大厅 {timeout // 60} 分钟没出来（排队太久或网络异常），看日志。")
 
 
+# ---------------------------------------------------------------------------
+# 画面兜底：m7a 覆盖不到的界面，用 CDP 按画面比例点普通 UI
+# ---------------------------------------------------------------------------
+
+
+def _cdp_连():
+    """连到云游戏那个页面。预热占 9222；m7a 发现端口被占时会退到 9223。"""
+    import websocket
+    for port in (DEBUG_PORT, DEBUG_PORT + 1):
+        try:
+            tabs = json.load(urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/json", timeout=2))
+        except Exception:
+            continue
+        pages = [t for t in tabs if t.get("type") == "page"]
+        if not pages:
+            continue
+        try:
+            return websocket.create_connection(pages[0]["webSocketDebuggerUrl"],
+                                               timeout=10, suppress_origin=True)
+        except Exception:
+            continue
+    return None
+
+
+def _cdp_调(ws, mid, method, params=None):
+    ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
+    while True:
+        msg = json.loads(ws.recv())
+        if msg.get("id") == mid:
+            if "error" in msg:
+                raise RuntimeError(str(msg["error"]))
+            return msg.get("result", {})
+
+
+def 按比例点击(点列表):
+    """按 viewport 比例点一串位置；返回是否点到。"""
+    ws = _cdp_连()
+    if ws is None:
+        return False
+    try:
+        r = _cdp_调(ws, 1, "Runtime.evaluate",
+                   {"expression": "({w:innerWidth,h:innerHeight})", "returnByValue": True})
+        v = r.get("result", {}).get("value") or {}
+        w, h = float(v.get("w") or 0), float(v.get("h") or 0)
+        if w < 100 or h < 100:
+            return False
+        for i, (rx, ry) in enumerate(点列表):
+            x, y = rx * w, ry * h
+            base = {"x": x, "y": y, "button": "left", "clickCount": 1, "pointerType": "mouse"}
+            _cdp_调(ws, 10 + i * 3, "Input.dispatchMouseEvent",
+                   {"type": "mouseMoved", "x": x, "y": y, "button": "none",
+                    "buttons": 0, "pointerType": "mouse"})
+            _cdp_调(ws, 11 + i * 3, "Input.dispatchMouseEvent",
+                   dict(base, type="mousePressed", buttons=1))
+            _cdp_调(ws, 12 + i * 3, "Input.dispatchMouseEvent",
+                   dict(base, type="mouseReleased", buttons=0))
+            time.sleep(0.3)
+        return True
+    except Exception:
+        return False
+    finally:
+        try:
+            ws.close()
+        except Exception:
+            pass
+
+
+class 画面兜底(threading.Thread):
+    """盯 m7a 日志，只处理它自己过不去的普通界面。
+
+    - 标题页「点击进入」：m7a 认得这一屏但点不动，重试 3 次就失败退出
+    - 差分宇宙配队页：日志停在「开始对局」不动，4 个角色位是空的，要先选人再启动
+
+    坐标只用画面比例 + 运行时视口；协议类按钮（「同意/接受」）仍然只有本人能点。
+    """
+
+    def __init__(self, 日志路径, tid, 说):
+        super().__init__(daemon=True)
+        self.日志路径 = Path(日志路径)
+        self.tid = tid
+        self.说 = 说
+        self.停 = threading.Event()
+        self.偏移 = 0
+        self.最后活动 = time.time()
+        self.标题页上次 = 0.0
+        self.标题页次数 = 0
+        self.配队起点 = None
+        self.配队次数 = 0
+        self.上次弹窗检查 = 0.0
+
+    # -- 读日志 --
+    def _读新行(self):
+        try:
+            with open(self.日志路径, "r", encoding="utf-8", errors="replace") as f:
+                f.seek(self.偏移)
+                新 = f.read()
+                self.偏移 = f.tell()
+        except OSError:
+            return
+        for 行 in 新.splitlines():
+            if not 行.strip():
+                continue
+            self.最后活动 = time.time()
+            self._看行(行)
+
+    def _看行(self, 行):
+        if "当前界面" in 行 and "点击进入" in 行:
+            self._点标题页()
+        elif "开始对局" in 行:
+            self.配队起点 = time.time()
+            self.配队次数 = 0
+        elif "检测到" in 行 and self.配队起点:
+            self.配队起点 = None      # 已经进对局了，别再点配队
+
+    # -- 动作 --
+    def _点知道了(self):
+        """云游戏客户端自己的 DOM 弹窗（网络已恢复 / 我知道了）；游戏画面是视频流，碰不到。"""
+        ws = _cdp_连()
+        if ws is None:
+            return False
+        try:
+            expr = ("(()=>{const b=[...document.querySelectorAll('button,div,span,a')]"
+                    ".find(e=>/^(我知道了|知道了)$/.test((e.innerText||'').trim())"
+                    "&&e.getClientRects().length);if(b){b.click();return true}return false})()")
+            r = _cdp_调(ws, 1, "Runtime.evaluate", {"expression": expr, "returnByValue": True})
+            return bool(r.get("result", {}).get("value"))
+        except Exception:
+            return False
+        finally:
+            try:
+                ws.close()
+            except Exception:
+                pass
+
+    def _点标题页(self):
+        if self.标题页次数 >= 标题页最多点:
+            return
+        if time.time() - self.标题页上次 < 标题页重试秒:
+            return
+        self.标题页上次 = time.time()
+        self.标题页次数 += 1
+        if 按比例点击([兜底["标题页进入"]]):
+            self.说("== 兜底：标题页「点击进入」，按画面比例点了一下 ==")
+        else:
+            self.说("== 兜底：想点标题页，但连不上浏览器（CDP） ==")
+
+    def _点配队(self):
+        if self.tid not in 兜底任务 or self.配队次数 >= 配队最多试:
+            return
+        self.配队次数 += 1
+        ok = 按比例点击(兜底["配队角色位"])
+        time.sleep(1.0)
+        ok = 按比例点击(兜底["配队角色卡"]) and ok
+        time.sleep(1.0)
+        ok = 按比例点击([兜底["配队启动"]]) and ok
+        if ok:
+            self.说("== 兜底：差分宇宙配队页，已点 4 个角色位 → 选人 → 启动 ==")
+        else:
+            self.说("== 兜底：想自动配队，但连不上浏览器（CDP） ==")
+
+    # -- 主循环 --
+    def run(self):
+        while not self.停.wait(1.0):
+            try:
+                self._读新行()
+                now = time.time()
+                if now - self.上次弹窗检查 > 弹窗检查秒:
+                    self.上次弹窗检查 = now
+                    if self._点知道了():
+                        self.说("== 兜底：点了云游戏弹窗里的「我知道了」 ==")
+                if (self.配队起点 and self.tid in 兜底任务
+                        and now - self.配队起点 > 配队静默秒
+                        and now - self.最后活动 > 配队静默秒):
+                    self.配队起点 = None
+                    self._点配队()
+                    self.最后活动 = time.time()   # 给点击后的画面留反应时间
+                    if self.配队次数 < 配队最多试:
+                        self.配队起点 = time.time()   # 还在卡就等下一轮再试
+            except Exception:
+                continue
+
+    def 收工(self):
+        self.停.set()
+
+
 def main():
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument("任务", nargs="?", default="", help="序号 / 中文名 / task id")
@@ -394,6 +595,8 @@ def main():
                                      stdout=fh, stderr=subprocess.STDOUT,
                                      start_new_session=True)
                 子进程["m7a"] = p
+                巡查 = 画面兜底(日志, tid, 说)
+                巡查.start()
                 try:
                     rc = 归一退出码(p.wait(timeout=args.超时 * 60))
                     结论 = "已中断" if rc in (130, 143) else (
@@ -406,6 +609,8 @@ def main():
                         os.killpg(p.pid, signal.SIGKILL)
                     说(f"== 任务 {名} 超过 {args.超时} 分钟，已强制停止 ==")
                     rc = 124
+                finally:
+                    巡查.收工()
             finally:
                 收掉m7a()
                 if 显示进程 and not 保留浏览器:
