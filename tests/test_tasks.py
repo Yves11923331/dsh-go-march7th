@@ -32,6 +32,13 @@ class TableTest(unittest.TestCase):
         for name in ("模拟宇宙原生界面", "锄大地原生界面"):
             self.assertTrue(tasks.EXTRA_LOCKS.get(name))
 
+    def test_update_tasks_are_not_locked(self):
+        """更新类任务不需要窗口（m7a 的 run_sub_task_update 不启动游戏），别凭空加锁。"""
+        for name in ("模拟宇宙更新", "锄大地更新", "触屏模式更新"):
+            task = tasks.resolve(name)
+            self.assertIsNotNone(task, name)
+            self.assertFalse(task.lock, name)
+
 
 class ResolveTest(unittest.TestCase):
     def test_by_number(self):

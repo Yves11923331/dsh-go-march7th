@@ -75,9 +75,6 @@ EXTRA_LOCKS: dict[str, str] = {
     "更新三月七小助手": "在容器里手动 git pull 更靠谱",
     "模拟宇宙原生界面": WINDOWED_LOCK,
     "锄大地原生界面": WINDOWED_LOCK,
-    "模拟宇宙更新": WINDOWED_LOCK,
-    "锄大地更新": WINDOWED_LOCK,
-    "触屏模式更新": WINDOWED_LOCK,
 }
 
 BY_NO: dict[int, Task] = {t.no: t for t in TASKS if t.no is not None}
