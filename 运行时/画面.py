@@ -170,8 +170,9 @@ def 点击(fx, fy, 按住=0, 到=None):
 # 只开放游戏里常用的几个键；不发任意键，避免这里变成键盘输入器。
 _按键表 = {
     "Escape": ("Escape", 27), "Enter": ("Enter", 13), "Space": ("Space", 32),
-    "Tab": ("Tab", 9), "W": ("KeyW", 87), "A": ("KeyA", 65),
-    "S": ("KeyS", 83), "D": ("KeyD", 68),
+    "Tab": ("Tab", 9), "F": ("KeyF", 70), "W": ("KeyW", 87), "A": ("KeyA", 65),
+    "S": ("KeyS", 83), "D": ("KeyD", 68), "1": ("Digit1", 49),
+    "2": ("Digit2", 50), "3": ("Digit3", 51),
 }
 
 

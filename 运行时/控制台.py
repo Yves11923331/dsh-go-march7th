@@ -324,11 +324,15 @@ li.disabled .tname,li.disabled .tmeta{color:var(--muted);opacity:.6}
 #screen img{width:100%;height:100%;object-fit:contain;display:block}
 #screen .hint{line-height:1.5;color:var(--muted)}
 
-.vkeys{display:flex;gap:8px;margin-top:8px}
-.vkey{flex:1;padding:10px 0;border-radius:10px;border:1px solid var(--line);
-  background:color-mix(in srgb,var(--fg) 5%,var(--panel));color:var(--fg);
-  font:13px/1 inherit;cursor:pointer}
-.vkey:active,.vkey.hit{background:color-mix(in srgb,var(--accent) 22%,var(--panel))}
+.vkeys{display:flex;gap:6px;margin-top:8px}
+.vkey{flex:1;height:34px;border-radius:9px;border:1px solid var(--line);
+  background:color-mix(in srgb,var(--fg) 3%,transparent);
+  color:var(--muted);font:12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
+  letter-spacing:.05em;cursor:pointer;
+  transition:background .15s,color .15s,transform .1s}
+.vkey:active,.vkey.hit{background:color-mix(in srgb,var(--accent) 18%,var(--panel));
+  color:var(--fg);border-color:color-mix(in srgb,var(--accent) 40%,var(--line));
+  transform:scale(.96)}
 #vcap{font-size:12px;color:var(--muted);padding:8px 2px;display:flex;gap:6px;
   align-items:center;justify-content:center}
 .vbar{display:flex;gap:10px;align-items:center;justify-content:center;
@@ -518,6 +522,7 @@ PAGE = """<!doctype html><html lang="zh" data-theme="dark"><meta charset="utf-8"
       <button class="vkey" data-key="Escape">ESC</button>
       <button class="vkey" data-key="Enter">回车</button>
       <button class="vkey" data-key="Space">空格</button>
+      <button class="vkey" data-key="F">F</button>
     </div>
     <div id="vcap"><span class="dot"></span><span id="vcaptxt">实时画面 · 约 2 帧/秒 · 长按=按住，拖动=拖</span></div>
   </section>

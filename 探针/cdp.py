@@ -48,6 +48,13 @@ def evaluate(ws, expr):
     return r.get("result", {}).get("value")
 
 
+# 白名单：游戏里常用的键；键名沿用 CDP 的 key（与 运行时/画面.py 的 _按键表 同步）
+_键位 = {"Escape": ("Escape", 27), "Enter": ("Enter", 13), "Space": ("Space", 32),
+        "Tab": ("Tab", 9), "F": ("KeyF", 70), "W": ("KeyW", 87), "A": ("KeyA", 65),
+        "S": ("KeyS", 83), "D": ("KeyD", 68), "1": ("Digit1", 49),
+        "2": ("Digit2", 50), "3": ("Digit3", 51)}
+
+
 def _mouse(ws, x, y):
     base = {"x": x, "y": y, "button": "left", "clickCount": 1,
             "pointerType": "mouse"}
@@ -96,9 +103,13 @@ def _dispatch(ws, cmd, arg):
              {"width": w, "height": h, "deviceScaleFactor": 1, "mobile": False})
         print("viewport", w, h)
     elif cmd == "keys":
+        # 云游戏只认完整按键（key + code + 虚拟键码）；只发 key 时游戏没反应。
         for k in (arg or "Escape").split(","):
-            call(ws, 2, "Input.dispatchKeyEvent", {"type": "keyDown", "key": k})
-            call(ws, 3, "Input.dispatchKeyEvent", {"type": "keyUp", "key": k})
+            code, vk = _键位.get(k, (k, 0))
+            for t in ("rawKeyDown", "keyUp"):
+                call(ws, 2, "Input.dispatchKeyEvent",
+                     {"type": t, "key": k, "code": code,
+                      "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk})
         print("sent", arg)
     else:
         raise SystemExit(f"unknown cmd {cmd}")
