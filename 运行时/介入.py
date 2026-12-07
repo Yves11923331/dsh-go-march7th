@@ -64,6 +64,17 @@ def 读(id):
             data = json.loads(d.read_text(encoding="utf-8"))
         except ValueError:
             data = {}
+    # 任务被强杀/陪跑还没收尾时只有 .jsonl：用事件拼一条，别让记录白丢。
+    if not data:
+        jl = 记录目录 / f"{id}.jsonl"
+        if jl.exists():
+            try:
+                ev = [json.loads(x) for x in jl.read_text(encoding="utf-8").splitlines() if x.strip()]
+            except ValueError:
+                ev = []
+            if ev:
+                data = {"id": id, "任务": "", "事件": ev, "自愈": [], "需介入": False,
+                        "开始": ev[0].get("时间", ""), "结束": ev[-1].get("时间", "")}
     text = ""
     if m.exists():
         try:
@@ -77,12 +88,21 @@ def 全部():
     if not 记录目录.exists():
         return []
     条目 = []
+    见过 = set()
     for f in sorted(记录目录.glob("*.json"), reverse=True):
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         条目.append(d)
+        见过.add(d.get("id"))
+    # 还没收尾的 .jsonl 也列出来，不然跑崩了反而看不到记录。
+    for f in sorted(记录目录.glob("*.jsonl"), reverse=True):
+        if f.stem in 见过:
+            continue
+        d, _ = 读(f.stem)
+        if d:
+            条目.append(d)
     return 条目
 
 

@@ -73,6 +73,15 @@ def runid(任务):
     return f"{任务.get('开始') or 0}-{任务.get('id') or 任务.get('号') or 'task'}"
 
 
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+行首 = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+ \| [A-Z]+ \| ")
+
+
+def 洗一行(line):
+    """日志行去掉颜色码和「时间 | 级别 |」前缀，记录里只留人看的正文。"""
+    return 行首.sub("", ANSI.sub("", line)).strip()
+
+
 def 取尾部(path, n=40):
     try:
         lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
@@ -339,14 +348,14 @@ def main():
                 已报.add(key)
                 if 处置 == "人":
                     # 要人自己会记一条；不要在前面再记一遍，否则同一行出现两次。
-                    记录器.要人(类型, line.strip()[:160])
+                    记录器.要人(类型, 洗一行(line)[:160])
                 else:
-                    记录器.加(类型, line.strip()[:200])
+                    记录器.加(类型, 洗一行(line)[:200])
                     if 处置 != "等" and not args.只观察:
                         ok, 细节 = 自愈(记录器, 处置, ws)
                         记录器.加("自愈", f"{处置}：{细节}", 处置, "成功" if ok else "失败")
                         if not ok:
-                            记录器.要人(类型, f"{line.strip()[:120]}（机械自愈没成：{细节}）")
+                            记录器.要人(类型, f"{洗一行(line)[:120]}（机械自愈没成：{细节}）")
                 ws = 连页面() or ws
                 break
 
