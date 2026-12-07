@@ -174,4 +174,3 @@ def load_optional(path: str | Path | None = None,
         return None, [str(exc).splitlines()[0]], []
     issue = cfg.path_issues()
     return cfg, issue, list(cfg.warnings)
-
