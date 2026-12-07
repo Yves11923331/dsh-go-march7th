@@ -1,0 +1,23 @@
+# 脚本登记表。加脚本 = 放文件 + 在这里加一条，然后提 PR。
+# 没登记的脚本，别人不会知道它能干什么，也不会去用。
+#
+# 字段：
+#   file     相对 `脚本/` 的路径（含扩展名）
+#   title    一句话：它对云游戏做了什么
+#   author   GitHub 用户名
+#   when     什么任务 / 什么界面下用；写清前提（比如「差分宇宙开局」）
+#   needs    需要用户原话确认的动作；没有就写 []
+#   tested   验证过的环境：机型 / 容器 / 小助手 commit / 日期
+#   status   stable（跑过两次以上）| draft（刚验证一次）
+
+scripts: []
+
+# 示例：
+# scripts:
+#   - file: 示例/连点确认.py
+#     title: 在弹窗上连点两次「确认」
+#     author: someone
+#     when: 日常任务结束后的结算弹窗
+#     needs: []
+#     tested: aarch64 / proot Ubuntu 24.04 / m7a 1c2d3e4 / 2026-12-07
+#     status: draft

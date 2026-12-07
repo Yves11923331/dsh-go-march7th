@@ -24,5 +24,4 @@ __pycache__/
 *.pyc
 *.log
 插件/*/runs/
-运行时/.巡检.json
 运行时/.陪跑.json

@@ -16,7 +16,6 @@ import {
   任务, 任务表, 快照, 作废, 唤醒, 订阅状态, 条文案, 截, 记启动, 状态, 配置, 键,
 } from './status.js'
 import { consoleView, logView, maintView, recordsView, words } from './view.js'
-import { 人类间隔, 读设置, 写设置 } from './settings.js'
 
 export const name = 'dsh-go-march7th'
 
@@ -177,33 +176,13 @@ async function 维护数据(scope, caps) {
   const w = words(caps)
   const snap = await 快照()
   const s = 状态(snap, w)
-  const 设 = 读设置()
   const repo = findRepo()
   return {
     ...文本组(s),
     statusText: s.statusText,
-    selPatrol: String(设.patrolSec),
-    selTarget: 设.patrolTarget,
     selPower: repo ? readPowerMode(repo.dir) : 'standard',
     ...控制台字段(w),
   }
-}
-
-/** 拼给模型看的一句话：参数已经填好，照着建就行。 */
-function 巡检指令(设, 目标) {
-  const 秒 = Math.max(60, Number(设.patrolSec) || 0)
-  return [
-    `用 schedule_create 建一个名为「三月七巡检」的定时任务：每 ${人类间隔(秒)}一次，目标「${目标}」，`,
-    `提示词用下面这段：`,
-    `\n巡检：读 python3 运行时/面板.py 的 JSON（run / last / attention，和手机面板同一份状态）。`,
-    `只看这几种异常：在跑、待确认协议、待扫码登录、上次失败、跑了 90 分钟还没结束。`,
-    `有异常就用一句话说清是什么、要不要本人处理；没有异常只回「正常」，不要展开、不要建议、不要复述数据。`,
-    `不要起任务、不要点同意、不要恢复登录态。`,
-  ].join('')
-}
-
-function 目标名(w) {
-  return { this_session: w.targetHere, new_once: w.targetDedicated, new: w.targetFresh }
 }
 
 /** 陪跑状态：超过 10 分钟没更新就当它已经结束，别一直挂着「需介入」。 */
@@ -329,7 +308,7 @@ function 陪跑对话指令(任务名) {
   return [
     `三月七「开始运行 + AI 陪跑」：任务「${任务名}」已经由面板起来了。你在这个新对话里自己跟，不要开子代理、不要委派给别人。`,
     `这个对话的标题应该是「AI 陪跑 · ${任务名}」；如果不是，说明指令发到了别的对话——先提醒用户切到它，不要在这里动手。`,
-    '1. 先 `python3 运行时/面板.py` 确认在跑；然后你自己用 bash 后台起 `python3 运行时/陪跑.py attach`，每 2 分钟看一次它的输出。',
+    '1. 先 `python3 运行时/面板.py` 确认在跑；然后你自己用 bash 后台起 `python3 运行时/陪跑.py attach`，每 30 秒看一次它的输出。',
     '2. 它写 `私人/介入记录/求助-*.md` 时，读简报 + `出问题怎么办.md` 判断；要动状态先问用户拿原话，再走 `python3 运行时/操作.py <动作> --同意 "<原话>"`。',
     '3. 每次自愈或人工介入处理完，用 `python3 运行时/介入.py 记 <id> "<看到什么、做了什么、结果>"` 写回记录——这就是以后能上传的那一条。',
     '4. 要提到 GitHub：`python3 运行时/介入.py 链接 <id>`（已脱敏），**提交由用户在浏览器点**，你不要自己开链接。',
@@ -620,33 +599,6 @@ export function apply(ctx) {
           patch: { selPower: 值 },
           toast: 截(值 === 'low' ? w.powerLowToast : w.powerStdToast, 40),
         }
-      },
-      'set:patrol': (scope, event) => {
-        const w = 语言(event)
-        const 设 = 写设置({ patrolSec: event?.value?.value })
-        return {
-          patch: {
-            selPatrol: String(设.patrolSec),
-          },
-          toast: 截(设.patrolSec ? w.patrolOn : w.patrolOff, 40),
-        }
-      },
-      'set:target': (scope, event) => {
-        const w = 语言(event)
-        const 值 = String(event?.value?.value ?? '')
-        if (!['this_session', 'new_once', 'new'].includes(值)) return { toast: 截(w.targetBad, 40) }
-        const 设 = 写设置({ patrolTarget: 值 })
-        return {
-          patch: { selTarget: 设.patrolTarget },
-          toast: 截(目标名(w)[设.patrolTarget], 40),
-        }
-      },
-      // 巡检本身只能由模型建（插件叫不醒模型），所以面板把参数固化成一句话交给 AI。
-      'patrol:prompt': (scope, event) => {
-        const w = 语言(event)
-        const 设 = 读设置()
-        if (!设.patrolSec) return { toast: 截(w.patrolNeedInterval, 40) }
-        return { insert: 巡检指令(设, 目标名(w)[设.patrolTarget]), toast: 截(w.promptReady, 40) }
       },
       'copy:fix': (scope, event) => {
         const w = 语言(event)
