@@ -165,6 +165,13 @@ gh release create "$TAG" --title "$TAG" $RELEASE_FLAG --notes-file /tmp/发版�
   || die "gh release 失败（tag 已经推上去了，处理完可以重试这一步）"
 sub "Release: $(gh release view "$TAG" --json url -q .url 2>/dev/null || echo "$TAG")"
 
+# 附一个 tgz：没有 npm 的环境也能从 Release「从本地导入」。
+TGZ=$(cd "$PKG_DIR" && npm pack --silent 2>/dev/null | tail -1)
+[ -n "$TGZ" ] && [ -f "$PKG_DIR/$TGZ" ] || die "npm pack 没打出包名"
+gh release upload "$TAG" "$PKG_DIR/$TGZ" --clobber || die "上传 tgz 失败"
+rm -f "$PKG_DIR/$TGZ"
+sub "附了 $TGZ"
+
 # ---------- 7. npm ----------
 say "7/8 发布到 npm"
 if [ "$PRE" = 1 ]; then NPM_TAG=beta; else NPM_TAG=latest; fi
