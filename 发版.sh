@@ -27,7 +27,6 @@ PKG_DIR="插件/dsh-go-march7th"
 PKG_JSON="$PKG_DIR/package.json"
 REGISTRY="https://registry.npmjs.org"
 CHANGELOG="CHANGELOG.md"
-MARKER="<!-- 新版本插入到这里 -->"
 
 usage() {
   sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
@@ -113,40 +112,14 @@ fi
 
 # ---------- 3. 改版本 + 写 CHANGELOG ----------
 say "3/8 改版本号、写 CHANGELOG"
-python3 - "$PKG_JSON" "$VER" <<'PY'
-import json, re, sys
-路径, 新 = sys.argv[1], sys.argv[2]
-原文 = open(路径, encoding="utf-8").read()
-# 只替换 version 那一行，保留原文件的缩进和键顺序（整份 json 重写会打乱格式）
-改后, 次数 = re.subn(r'("version"\s*:\s*")[^"]*(")', rf'\g<1>{新}\g<2>', 原文, count=1)
-if 次数 != 1:
-    sys.exit("package.json 里没找到唯一的 version 字段")
-json.loads(改后)          # 改完必须是合法 JSON，否则别往下走
-open(路径, "w", encoding="utf-8").write(改后)
-PY
-sub "$PKG_JSON → $VER"
-
-LAST_TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo "")
-RANGE="${LAST_TAG:+$LAST_TAG..}HEAD"
-python3 - "$CHANGELOG" "$VER" "$MARKER" "$RANGE" "${NOTES:-}" <<'PY'
-import subprocess, sys, datetime, pathlib
-路径, 版本, 标记, 范围 = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-正文文件 = sys.argv[5] if len(sys.argv) > 5 else ""
-if 正文文件:
-    正文 = pathlib.Path(正文文件).read_text(encoding="utf-8").strip()
-else:
-    正文 = subprocess.run(["git", "log", "--no-merges", "--format=- %s", 范围],
-                        capture_output=True, text=True).stdout.strip()
-节 = f"## v{版本} · {datetime.date.today().isoformat()}\n\n"
-节 += (正文 if 正文 else "- （这一版没有新提交）") + "\n"
-原文 = pathlib.Path(路径).read_text(encoding="utf-8")
-if 标记 not in 原文:
-    sys.exit(f"{路径} 里找不到标记行：{标记}")
-前半, 后半 = 原文.split(标记, 1)
-pathlib.Path(路径).write_text(
-    前半 + 标记 + "\n\n" + 节 + "\n" + 后半.lstrip("\n"), encoding="utf-8")
-PY
-sub "$CHANGELOG 已插入 v$VER"
+# 实现在 改版本.py：本地只升版本（不提交、不推）时也跑同一个脚本，
+# 两处各写一份迟早分叉。它只改 package.json + CHANGELOG，提交和 tag 留给下面几步。
+# --发版中：这时已经在发版流程里，别再让它提示「没有提交，去发版」。
+if [ -n "$NOTES" ]; then
+  python3 改版本.py "$VER" --正文="$NOTES" --发版中 || die "改版本失败"
+else
+  python3 改版本.py "$VER" --发版中 || die "改版本失败"
+fi
 
 # ---------- 4. 提交 + tag ----------
 say "4/8 提交并打 tag"

@@ -51,8 +51,12 @@ from m7a import config as confmod  # noqa: E402
 from m7a import locks, logs, paths, procs  # noqa: E402
 from m7a import state as state_mod  # noqa: E402
 from m7a import tasks  # noqa: E402
+from m7a import version as ver  # noqa: E402
 
 P = paths.default()
+# 表头徽标只从 插件/dsh-go-march7th/package.json 读（M7A_HOME 换仓库时跟着换）；
+# 读不到就整段留空，别把 `unknown` 印成「vunknown」。
+VERSION_BADGE = ver.label(P.repo)
 LOG_DIR = P.logs
 log_path = LOG_DIR / "控制台.log"
 UI_DIR = HERE / "控制台"
@@ -387,6 +391,7 @@ class Handler(BaseHTTPRequestHandler):
         body = ASSETS.get(name)
         if body is None:
             return self._send(500, 缺失说明(name), "text/plain; charset=utf-8")
+        body = body.replace("__VERSION_BADGE__", html_lib.escape(VERSION_BADGE))
         for key, value in fields.items():
             body = body.replace(key, value)
         self._send(code, body, "text/html; charset=utf-8")

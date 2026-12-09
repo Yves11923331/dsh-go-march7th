@@ -40,6 +40,12 @@ def version(repo: str | Path | None = None) -> str:
     return v if isinstance(v, str) and v else UNKNOWN
 
 
+def label(repo: str | Path | None = None) -> str:
+    """界面上的版本串：`v0.5.1`；读不到就空串——界面上宁可不显示，也不要 `vunknown`。"""
+    v = version(repo)
+    return "" if v == UNKNOWN else f"v{v}"
+
+
 def commit(repo: str | Path | None = None) -> str:
     """当前提交的短 sha；不是 git 仓库、没装 git、都返回空串。"""
     base = Path(repo) if repo is not None else paths_mod.default().repo

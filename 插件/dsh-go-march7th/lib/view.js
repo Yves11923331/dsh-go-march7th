@@ -25,6 +25,7 @@ export const WORDS = {
     refresh: '刷新', home: '回主控', web: '开控制台', locked: '跑不了', task: '任务',
     logCopy: '复制全文', logCopied: '日志已复制',
     logOpen: '看全文（控制台）', logOpened: '已复制日志页地址，用浏览器打开看全文',
+    version: '版本',
     repoUpstream: '外部依赖 · 三月七小助手', repoOurs: '本项目 · dsh-go-march7th',
     repoNote: '三月七小助手与本项目均为 GPL-3.0；只做启动编排，不含它的代码。',
     askAi: '不会用？在对话里问 AI，它会按仓库里的使用指南带你走。',
@@ -62,6 +63,7 @@ export const WORDS = {
     hintConsent: '停在协议确认：需要你本人处理，面板不会代点。',
     hintLogin: '需要登录：点「登录 / 扫码」。二维码、手机号+验证码、点图都在控制台「登录」页；凭证只在本机，别贴进对话。',
     hintSnapshot: '登录好了：先关浏览器让 cookie 落盘，再去「维护」点一次「快照登录态」，下次掉线才救得回来。',
+    backupWarn: '先备份登录态',
     hintFirstRun: '第一次跑？建议先点 17 界面自检——看到浏览器起来，就说明这条路通了。',
     hintFail: '上次没跑起来，点「日志」看原因。',
     noTask: '没有这个任务', selected: '已选 ', pickFirst: '先点一个任务',
@@ -135,6 +137,7 @@ export const WORDS = {
     refresh: 'Refresh', home: 'Back', web: 'Web console', locked: 'locked', task: 'task',
     logCopy: 'Copy all', logCopied: 'Log copied',
     logOpen: 'Full log (console)', logOpened: 'Copied log page URL; open it in a browser for the full log',
+    version: 'version',
     repoUpstream: 'External · March7thAssistant', repoOurs: 'This repo · dsh-go-march7th',
     repoNote: 'Both March7thAssistant and this repo are GPL-3.0; orchestration only, no code copied from it.',
     askAi: 'Not sure? Ask the AI in chat; it follows the repo usage guide.',
@@ -172,6 +175,7 @@ export const WORDS = {
     hintConsent: 'Stopped at a consent dialog: only you can accept it.',
     hintLogin: 'Login needed: tap Login / QR. QR, phone+code and captcha tapping all live on the console Login tab; keep credentials local.',
     hintSnapshot: 'Logged in: close the browser first so cookies flush, then snapshot the login in Maintenance so it survives next time.',
+    backupWarn: 'Back up the login',
     hintFirstRun: 'First run? Try 17 UI self-check: if the browser opens, the chain works.',
     hintFail: 'Last run did not start; open Log.',
     noTask: 'No such task', selected: 'Selected ', pickFirst: 'Pick a task first',
@@ -228,13 +232,17 @@ export function words(caps) {
   return String(caps?.locale ?? '').startsWith('en') ? WORDS.en : WORDS.zh
 }
 
+/** 版本行：只在主控台底部画一行。版本只从插件 package.json 读，面板和网页控制台各留一处，
+ *  其余页面不重复写，免得一个号出现好几遍还要同步。 */
+const 版本行 = (w, v) => (v ? [{ type: 'text', text: `${w.version} v${v}`, tone: 'muted' }] : [])
+
 const kv = (label, value) => ({ label, value: { $: value } })
 /** 带颜色的 kv：tone 也是数据绑定，没登录显示红。 */
 const kvt = (label, value, tone) => ({ label, value: { $: value }, tone: { $: tone } })
 
 /** 主控台：状态 + 任务表 + 四个按钮。任务表在打开时已经读到。
  *  配置不全时换成「还差什么」向导——新用户装完插件第一步就在这儿。 */
-export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
+export function consoleView(tasks, caps, setup = { ok: true, missing: [] }, version = '') {
   const w = words(caps)
   if (!setup.ok) {
     const 缺 = Array.isArray(setup.missing) ? setup.missing : []
@@ -256,6 +264,7 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
             { label: w.refresh, action: 'refresh' },
           ],
         },
+        ...版本行(w, version),
       ],
     }
   }
@@ -266,6 +275,8 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
         kvt(w.login, 'data.loginText', 'data.loginTone'), kv(w.storage, 'data.storageText')],
     },
     { type: 'text', text: { $: 'data.hintText' }, tone: 'muted' },
+    // 未备份时这里是那条红色提示（点它去「维护」快照）；有备份时数据是空数组，什么都不画。
+    { type: 'list', items: { $: 'data.backupHint' } },
     { type: 'text', text: { $: 'data.selectedLabel' }, tone: 'muted' },
   ]
   if (!Array.isArray(tasks) || tasks.length === 0) {
@@ -322,6 +333,7 @@ export function consoleView(tasks, caps, setup = { ok: true, missing: [] }) {
   })
   children.push({ type: 'text', text: w.repoNote, tone: 'muted' })
   children.push({ type: 'text', text: w.askAi, tone: 'muted' })
+  children.push(...版本行(w, version))
   return { type: 'stack', title: w.title, children }
 }
 

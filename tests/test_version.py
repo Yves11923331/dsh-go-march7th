@@ -60,6 +60,12 @@ class PackageTest(unittest.TestCase):
         self.assertTrue(version.is_prerelease("0.5.0-beta.6"))
         self.assertFalse(version.is_prerelease("0.5.0"))
 
+    def test_label_hides_unknown(self):
+        """界面用它：读不到就返回空串，别让「vunknown」印到表头上。"""
+        self.写({"version": "0.5.1"})
+        self.assertEqual(version.label(self.repo), "v0.5.1")
+        self.assertEqual(version.label(Path(self.tmp.name) / "空仓库"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

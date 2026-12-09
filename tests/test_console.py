@@ -32,6 +32,10 @@ class ConsoleTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.repo = make_runtime(Path(cls.tmp.name))
+        # 表头版本号只从插件 package.json 读：临时仓库也放一份，页面才有东西可断言。
+        pkg = cls.repo / "插件" / "dsh-go-march7th" / "package.json"
+        pkg.parent.mkdir(parents=True, exist_ok=True)
+        pkg.write_text('{"name": "dsh-go-march7th", "version": "9.9.9"}\n', encoding="utf-8")
         cls.runtime = cls.repo / "运行时"
         cls.port = free_port()
         cls.url = f"http://127.0.0.1:{cls.port}"
@@ -114,6 +118,18 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("差分宇宙", page)
         self.assertIn('id="fsBtn"', page)       # 全屏入口
         self.assertNotIn(TOKEN, page)          # 访问码不回显进页面
+
+    def test_header_shows_plugin_version_once(self):
+        """表头版本号来自 插件/…/package.json；只在首页留一处，占位符不能漏出去。"""
+        status, _ctype, body = self.get("/")
+        self.assertEqual(status, 200)
+        page = body.decode("utf-8")
+        self.assertEqual(page.count("v9.9.9"), 1)
+        self.assertNotIn("__VERSION_BADGE__", page)
+        # 子页不重复写版本号：一个号只留一处。
+        status, _ctype, body = self.get("/logs")
+        self.assertEqual(status, 200)
+        self.assertNotIn("v9.9.9", body.decode("utf-8"))
 
     def test_stage_is_16_9_and_touch_safe(self):
         """画面舞台必须严格 16:9（否则看起来被压扁），且介入时不吃页面滚动。"""

@@ -212,6 +212,9 @@ export function 状态(snap, w) {
   // 陪跑卡住比「在跑」更该被看见：状态条变黄，点开有求助简报。
   if (陪跑需介入(snap)) hintKind = 'help'
 
+  // 登录了却没备份：主页单独一条红色提示（点它去「维护」快照）。有备份时是空数组，整块不显示。
+  const 未备份 = snap?.login?.profile === true && snap?.login?.backup !== true
+
   return {
     running,
     starting: 启动中,
@@ -232,7 +235,9 @@ export function 状态(snap, w) {
     lastText: last
       ? `${lastTask ? `${lastTask.no} ${lastTask.name}` : `#${last.no}`} · ${结果文案(last.code, w)} · ${时间差(last.at, w)}`
       : w.none,
-    hintText: 建议文案(snap, { w, running, hintKind, last }),
+    hintText: 建议文案(snap, { w, running, hintKind, last, 未备份 }),
+    // 未备份那条建议走红色提示行，不再混在灰字里：颜色能看见，点一下就去「维护」。
+    backupHint: 未备份 ? [{ title: w.backupWarn, subtitle: w.hintSnapshot, tone: 'bad', action: 'maint' }] : [],
     loginText: 登录文案(snap, w),
     // 登录态用颜色说话：没登录红、读不出来黄、已登录不上色。
     loginTone: snap?.login?.profile === true ? '' : (snap?.login?.profile === false ? 'bad' : 'warn'),
@@ -255,8 +260,8 @@ function 建议文案(snap, ctx) {
     }[ctx.hintKind] ?? ''
   }
   if (ctx.running) return ''
-  const 登录 = snap?.login ?? {}
-  if (登录.profile === true && 登录.backup !== true) return w.hintSnapshot
+  // 已登录但没备份：这条建议由主页的红色提示行承担，灰字里不再重复一遍。
+  if (ctx.未备份) return ''
   if (!ctx.last && snap?.config?.ok !== false) return w.hintFirstRun
   return ''
 }

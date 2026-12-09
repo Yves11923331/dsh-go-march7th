@@ -60,6 +60,21 @@ test('空闲：已登录 + 没跑过 → 空闲 / 首次运行建议', () => {
   assert.equal(条文案(s, w).icon, 'robot')
 })
 
+test('登录了没备份：主页给红色提示行，灰字建议不再重复同一句', () => {
+  const s = 状态(快照({ login: { profile: true, backup: false, backup_exists: false } }), w)
+  assert.equal(s.backupText, w.backupNone)
+  assert.equal(s.backupHint.length, 1)
+  assert.equal(s.backupHint[0].tone, 'bad')
+  assert.equal(s.backupHint[0].action, 'maint')       // 点一下直接去「维护」快照
+  assert.equal(s.backupHint[0].title, w.backupWarn)
+  assert.equal(s.backupHint[0].subtitle, w.hintSnapshot)
+  assert.equal(s.hintText, '')
+})
+
+test('有备份：没有红色提示行', () => {
+  assert.deepEqual(状态(快照(), w).backupHint, [])
+})
+
 test('在跑：名字和分钟数来自面板快照', () => {
   const snap = 快照({
     run: { running: true, pid: 4242, name: '清体力', startedAt: 秒(-125), source: 'panel' },

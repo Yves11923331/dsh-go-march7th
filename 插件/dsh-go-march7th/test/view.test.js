@@ -143,6 +143,30 @@ test('日志页：绑定 data.logName / data.p1，动作齐全', () => {
   assert.deepEqual(收集动作(v), ['refresh', 'console:logs', 'log:copy', 'home'])
 })
 
+test('版本行：只在主控台画一处，值来自插件的 package.json', () => {
+  const 包 = JSON.parse(readFileSync(path.join(插件根, 'package.json'), 'utf8'))
+  const 主控台 = consoleView(任务表, { locale: 'zh' }, { ok: true, missing: [] }, 包.version)
+  assert.ok(JSON.stringify(主控台).includes(`v${包.version}`))
+  // 别的面板不重复写版本号：一个号只留一处，改版时不用满仓库同步。
+  for (const 视图 of [logView({ locale: 'zh' }), maintView({ locale: 'zh' }), recordsView({ locale: 'zh' }, [], true)]) {
+    assert.ok(!JSON.stringify(视图).includes(`v${包.version}`), `不该出现版本行：${视图.title}`)
+  }
+  // index.js 里读版本的路径必须指向插件自己的 package.json（lib/../package.json）。
+  assert.ok(index源码.includes("new URL('../package.json', import.meta.url)"),
+    'index.js 不再从插件 package.json 读版本号')
+  // 读不到版本号时整行不画：宁可没有，也不要一个光秃秃的「版本」。
+  assert.ok(!JSON.stringify(consoleView(任务表, { locale: 'zh' }, { ok: true, missing: [] }, ''))
+    .includes(WORDS.zh.version))
+})
+
+test('主页：未备份的红色提示行只留一个绑定，内容由数据决定', () => {
+  const v = consoleView(任务表, { locale: 'zh' })
+  const 列表 = v.children.filter((c) => c.type === 'list')
+    .find((c) => JSON.stringify(c.items) === JSON.stringify({ $: 'data.backupHint' }))
+  assert.ok(列表, '主控台没有绑定 data.backupHint 的提示行')
+  assert.deepEqual(收集动作(列表), [])   // 点按走数据里的 action，不在视图里写死
+})
+
 test('介入记录：空、没目录、有记录三种样子', () => {
   const 空 = JSON.stringify(recordsView({ locale: 'zh' }, [], true))
   assert.ok(空.includes(WORDS.zh.recordsEmpty))

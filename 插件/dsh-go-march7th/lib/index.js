@@ -41,6 +41,16 @@ let 控制台启动中 = false
 /** 两个仓库：三月七小助手是外部依赖，本项目只做启动编排。 */
 const REPO_UPSTREAM = 'https://github.com/moesnow/March7thAssistant'
 const REPO_OURS = 'https://github.com/Yves11923331/dsh-go-march7th'
+/** 版本号：唯一来源是这个插件自己的 package.json（运行时/m7a/version.py 读的同一份），
+ *  面板、网页控制台表头、任务日志首行因此不会各说一套。读不到就空着，别写死兜底。 */
+const 版本 = (() => {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    return typeof pkg.version === 'string' ? pkg.version : ''
+  } catch {
+    return ''
+  }
+})()
 
 
 function 语言(event) {
@@ -62,9 +72,13 @@ function 确认中(scope) {
   return a
 }
 
-/** 主控台 / 维护 / 日志 共用的三段文字。 */
+/** 主控台 / 维护 / 日志 共用的几段文字和提示行。 */
 function 文本组(s) {
-  return { storageText: s.storageText, loginText: s.loginText, loginTone: s.loginTone, backupText: s.backupText }
+  return {
+    storageText: s.storageText, loginText: s.loginText, loginTone: s.loginTone, backupText: s.backupText,
+    // 快照/恢复成功后这两项要跟着变，否则红色提示和灰字建议会停在旧状态。
+    hintText: s.hintText, backupHint: s.backupHint,
+  }
 }
 
 async function 控制台就绪(token, 限时 = 6_000) {
@@ -124,7 +138,7 @@ async function 控制台数据(scope, caps) {
   if (!repo) {
     return {
       statusText: w.noRepo, lastText: '—', loginText: '—', storageText: '—',
-      hintText: '', selectedLabel: '', logName: '',
+      hintText: '', backupHint: [], selectedLabel: '', logName: '',
       consoleLabel: w.web, consoleDesc: w.webD,
     }
   }
@@ -625,7 +639,7 @@ export function apply(ctx) {
     }
 
     ctx.dshGo.panel('console', {
-      view: (scope, caps) => consoleView(任务表(), caps, 配置()),
+      view: (scope, caps) => consoleView(任务表(), caps, 配置(), 版本),
       data: (scope, emit, caps) => {
         let stopped = false
         const push = async () => {
