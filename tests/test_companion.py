@@ -121,6 +121,43 @@ class StateMachineTest(unittest.TestCase):
         self.assertFalse(s.该报端口(4.1))
         self.assertTrue(s.该报端口(4.2))
 
+    def test_repeated_line_is_not_progress(self):
+        """同一句循环刷屏不算新输出，停滞计时不能被它重置。"""
+        s = 陪跑.陪跑状态(1000.0)
+        self.assertTrue(s.见行(1100.0, "当前页面：未识别画面"))
+        self.assertFalse(s.见行(1200.0, "当前页面：未识别画面"))
+        self.assertTrue(s.该报停滞(1400.1))
+
+    def test_new_line_still_resets_progress(self):
+        s = 陪跑.陪跑状态(1000.0)
+        self.assertTrue(s.见行(1100.0, "第 1 步"))
+        self.assertTrue(s.见行(1200.0, "第 2 步"))
+        self.assertFalse(s.该报停滞(1400.1))
+
+    def test_reconnect_needs_to_persist(self):
+        s = 陪跑.陪跑状态(0.0, 重连持续秒=60.0)
+        self.assertFalse(s.见重连(0.0, "正在努力重连"))
+        self.assertFalse(s.见重连(30.0, "正在努力重连"))
+        self.assertTrue(s.见重连(60.1, "正在努力重连"))
+        self.assertFalse(s.见重连(70.0, "正在努力重连"))     # 报过一次了
+        self.assertFalse(s.见重连(80.0, ""))               # 字样消失，下次重新计时
+        self.assertFalse(s.见重连(90.0, "正在重连"))
+        self.assertTrue(s.见重连(150.1, "正在努力重连"))
+
+    def test_reconnect_read_failure_keeps_timer(self):
+        """CDP 抖动读不到页面（None）不能当成「字样消失」把计时清零。"""
+        s = 陪跑.陪跑状态(0.0, 重连持续秒=60.0)
+        self.assertFalse(s.见重连(0.0, "正在重连"))
+        self.assertFalse(s.见重连(30.0, None))
+        self.assertTrue(s.见重连(60.1, "正在重连"))
+
+    def test_window_is_64_lines(self):
+        s = 陪跑.陪跑状态(0.0)
+        for i in range(65):
+            s.见行(float(i), f"第{i}行")
+        self.assertTrue(s.见行(100.0, "第0行"))     # 已滑出窗口，算新内容
+        self.assertFalse(s.见行(101.0, "第63行"))   # 还在窗口里，算重复
+
 
 class RecordTest(unittest.TestCase):
     def setUp(self):
@@ -351,6 +388,36 @@ class SampleTest(unittest.TestCase):
         self._采样(r, logs.Follower(self.log), 状态, ws, 去重=去重)
         self.assertEqual(len(r.事件), 2)
 
+    def test_dedupe_ignores_log_timestamps(self):
+        """同一句错日志时间戳不同，也还是同一个症状，只记一次。"""
+        def 写(*秒):
+            self.log.write_text("".join(
+                f"2026-01-02 03:04:{s:02d},678 | INFO | 未识别出任何界面\n" for s in 秒),
+                encoding="utf-8")
+        写(5)
+        r = self._记录器()
+        ws = FakeWS()
+        状态 = 陪跑.陪跑状态(time.time())
+        去重 = 陪跑.去重器()
+        self._采样(r, logs.Follower(self.log), 状态, ws, 去重=去重)
+        条数 = len(r.事件)
+        写(5, 6)
+        self._采样(r, logs.Follower(self.log), 状态, ws, 去重=去重)
+        self.assertEqual(len(r.事件), 条数)
+
+    def test_repeated_lines_stall_escalates_without_reload(self):
+        """日志一直在刷但全是重复句：按停滞求助，不刷新页面。"""
+        r = self._记录器()
+        now = time.time()
+        状态 = 陪跑.陪跑状态(now - 400.0, 停滞秒=300)
+        状态.见行(now - 400.0, "当前页面：未识别画面")
+        状态.见行(now - 10.0, "当前页面：未识别画面")
+        ws = FakeWS(video=True)
+        self._采样(r, None, 状态, ws)
+        self.assertIn("只有重复内容", r.事件[-1]["说明"])
+        self.assertNotIn("Page.reload", [c[1] for c in ws.calls if c[0] == "call"])
+        self.assertTrue(r.需介入)
+
     def test_observe_mode_does_not_heal(self):
         self.log.write_text("2026-01-02 03:04:05,678 | INFO | 未识别出任何界面\n",
                             encoding="utf-8")
@@ -360,7 +427,7 @@ class SampleTest(unittest.TestCase):
         self._采样(r, logs.Follower(self.log), 状态, ws,
                    argparse.Namespace(只观察=True))
         self.assertEqual([e["类型"] for e in r.事件], ["界面卡住"])
-        self.assertEqual(ws.calls, [])
+        self.assertEqual([c for c in ws.calls if c[0] != "evaluate"], [])
         self.assertEqual(r.自愈, [])
 
     def test_human_line_is_not_double_logged(self):
@@ -388,6 +455,46 @@ class SampleTest(unittest.TestCase):
         types = [e["类型"] for e in r.事件]
         self.assertIn("停滞", types)
         self.assertTrue(r.需介入)
+
+    def test_unrecognized_screen_is_recorded_without_escaping(self):
+        """「未识别画面」只记账不按 ESC（正常过场也会闪），持续没新内容才走停滞。"""
+        self.log.write_text("2026-01-02 03:04:05,678 | INFO | 当前页面：未识别画面\n",
+                            encoding="utf-8")
+        r = self._记录器()
+        状态 = 陪跑.陪跑状态(time.time())
+        ws = FakeWS()
+        self._采样(r, logs.Follower(self.log), 状态, ws)
+        self.assertEqual([e["类型"] for e in r.事件], ["界面卡住"])
+        self.assertEqual(r.自愈, [])
+
+    def test_reconnect_text_escalates(self):
+        class 重连WS(FakeWS):
+            def evaluate(self, expr):
+                self.calls.append(("evaluate", expr))
+                return "正在努力重连" if "正在努力重连" in expr else True
+
+        r = self._记录器()
+        状态 = 陪跑.陪跑状态(time.time(), 重连持续秒=60.0)
+        状态.见重连(time.time() - 70.0, "正在努力重连")     # 70 秒前就看见过
+        self._采样(r, None, 状态, 重连WS())
+        types = [e["类型"] for e in r.事件]
+        self.assertIn("求助", types)
+        self.assertIn("重连", r.事件[-1]["说明"])
+        self.assertTrue(r.需介入)
+
+    def test_video_query_ignores_bool_text(self):
+        self.assertIsNone(陪跑.重连中(FakeWS()))
+
+    def test_reconnect_text_reader(self):
+        class 字WS:
+            def evaluate(self, _expr):
+                return "正在努力重连"
+        self.assertEqual(陪跑.重连中(字WS()), "正在努力重连")
+
+        class 坏WS:
+            def evaluate(self, _expr):
+                raise RuntimeError("断了")
+        self.assertIsNone(陪跑.重连中(坏WS()))
 
 
 class ExitCodeTest(unittest.TestCase):

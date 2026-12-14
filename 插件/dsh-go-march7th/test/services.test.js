@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { 取服务, 用户消息, 投递指令 } from '../lib/services.js'
+import { 陪跑对话指令 } from '../lib/index.js'
 
 test('取服务：get() 能拿到就不碰 root', () => {
   const ctx = {
@@ -85,4 +86,18 @@ test('陪跑指令不再让模型核对标题，指令由插件投递', () => {
   assert.ok(!源码.includes('这个对话的标题应该是'), '不该再让模型自己核对标题')
   assert.ok(源码.includes('投递指令('), '开陪跑对话要把指令投进新会话')
   assert.ok(!/insert:\s*指令/.test(源码), '指令不该再塞回当前输入框')
+})
+
+test('陪跑指令：只给目标、工具和边界，节奏由 AI 自己判断', () => {
+  const 指令 = 陪跑对话指令('日常')
+  assert.ok(指令.includes('任务「日常」'), '任务名要写进指令')
+  for (const 工具 of ['运行时/陪跑.py attach', '运行时/报告.py', 'read_image', '运行时/面板.py',
+    '出问题怎么办.md', '运行时/操作.py', '运行时/介入.py', '运行时/跑任务.py']) {
+    assert.ok(指令.includes(工具), `工具没告诉 AI：${工具}`)
+  }
+  assert.ok(指令.includes('都由你自己判断'), '节奏/看不看画面要交给 AI 判断')
+  assert.ok(指令.includes('用户会在对话里直接说'), '用户可以在对话里改')
+  assert.ok(!指令.includes('每 30 秒'), '不该再写死间隔')
+  assert.ok(!指令.includes('必须 `read_image`'), '不该再写死必看条件')
+  assert.ok(指令.includes('不点同意/协议/支付'), '硬边界不能少')
 })

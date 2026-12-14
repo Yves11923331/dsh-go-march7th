@@ -42,6 +42,8 @@ from m7a import cdp, logs, paths, procs, state  # noqa: E402
 # 顺序有意义：先匹配到的说了算。
 特征 = [
     (re.compile(r"未识别出任何界面|未识别.*界面"), "界面卡住", "Escape"),
+    # 「未识别画面」在正常过场里也会闪一下，先只记一笔；一直重复（见「见行」）才会走到停滞求助。
+    (re.compile(r"未识别画面"), "界面卡住", "等"),
     (re.compile(r"9222.*(?:占用|使用)|(?:占用|使用).*9222"), "端口占用", "等"),
     (re.compile(r"-1020|网络异常|连接已断开|重连"), "断连", "人"),
     (re.compile(r"-1034|另一个.*(?:会话|设备)|同时.*(?:登录|会话)"), "会话冲突", "人"),
@@ -52,6 +54,14 @@ from m7a import cdp, logs, paths, procs, state  # noqa: E402
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 行首 = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+ \| [A-Z]+ \| ")
+
+# 云游戏客户端断流/重连时会往页面上挂这些字（DOM，不是游戏画面）。截图里见过
+# 「正在努力重连中 1/3」。日志可能还在照常刷，所以直接看页面文本。
+# 注意：「网络已恢复/我知道了」是常态噪音（成功跑也会反复弹），不能当成断连。
+重连字样 = ("正在努力重连", "正在重连")
+_重连JS = ("(()=>{const t=document.body?document.body.innerText:'';"
+          f"for(const w of {json.dumps(list(重连字样), ensure_ascii=False)})"
+          "{if(t.includes(w))return w}return ''})()")
 
 
 def runid(任务):
@@ -129,19 +139,64 @@ class 陪跑状态:
     时间一律由调用方传进来，测试不用等真时间。
     """
 
-    def __init__(self, now, *, 停滞秒=停滞秒, 端口宽限=90.0, 端口间隔=600.0):
+    def __init__(self, now, *, 停滞秒=停滞秒, 端口宽限=90.0, 端口间隔=600.0,
+                 重连持续秒=60.0):
         self.停滞秒 = 停滞秒
         self.端口宽限 = 端口宽限
         self.端口间隔 = 端口间隔
+        self.重连持续秒 = 重连持续秒
         self.上次有输出 = now
         self.已报停滞 = False
         self.端口静默到 = now + 端口宽限
         self.上次端口报 = float("-inf")   # 没报过：第一次过了宽限期就能报
+        self.重连开始 = None
+        self.已报重连 = False
+        self.最近行 = []
+        self.上次有行 = now
+        self.重复中 = False
 
     def 有输出(self, now):
         """读到新行：重新开始计停滞时间。"""
         self.上次有输出 = now
+        self.上次有行 = now
         self.已报停滞 = False
+
+    def 见行(self, now, 文本):
+        """读到一行日志：**新内容**才算进展。
+
+        同一句在循环里刷屏（「未识别画面」、同一条报错）以前每行都会重置停滞计时，
+        300 秒的阈值永远触发不了。现在重复内容不算输出；返回这行算不算新内容。
+        """
+        文本 = (文本 or "").strip()[:120]
+        self.上次有行 = now
+        if 文本 and 文本 in self.最近行:
+            self.重复中 = True
+            return False
+        self.最近行.append(文本)
+        self.最近行 = self.最近行[-64:]
+        self.重复中 = False
+        self.有输出(now)
+        return True
+
+    def 见重连(self, now, 字样):
+        """页面上连续看到重连字样够久才报一次；字样消失后重新计时。
+
+        字样是 None 表示这轮没读到页面（CDP 抖动/正在重载），不算「没看到」，
+        计时不能清零，否则重连中途抖一下永远凑不满。
+        """
+        if 字样 is None:
+            return False
+        if not 字样:
+            self.重连开始 = None
+            self.已报重连 = False
+            return False
+        if self.重连开始 is None:
+            self.重连开始 = now
+            return False
+        if self.已报重连 or now - self.重连开始 < self.重连持续秒:
+            return False
+        self.已报重连 = True
+        return True
 
     def 该报停滞(self, now):
         if self.已报停滞 or now - self.上次有输出 <= self.停滞秒:
@@ -309,6 +364,17 @@ def 有视频(ws):
         return False
 
 
+def 重连中(ws):
+    """页面上显示的重连字样；没有是空串，读不到页面是 None（别当成「没有」）。"""
+    if ws is None:
+        return None
+    try:
+        值 = ws.evaluate(_重连JS)
+    except Exception:
+        return None
+    return 值 if isinstance(值, str) else None
+
+
 def 自愈(记录器, 动作, ws):
     """白名单里的机械动作。返回 (成功, 说明)。"""
     if 记录器.自愈.count(动作) >= 最多自愈:
@@ -361,11 +427,11 @@ def _收到停止(*_):
 def _采样(记录器, 日志, 状态, 去重, args, ws, 任务):
     """跑一轮采样：读新行 → 归类/去重/自愈 → 端口/停滞检查。返回新的 ws。"""
     for line in (日志.read_new() if 日志 else []):
-        状态.有输出(time.time())
+        状态.见行(time.time(), 洗一行(line))
         for pat, 类型, 处置 in 特征:
             if not pat.search(line):
                 continue
-            if not 去重.命中(类型, line):
+            if not 去重.命中(类型, 洗一行(line)):
                 break
             if 处置 == "人":
                 # 要人自己会记一条；不要在前面再记一遍，否则同一行出现两次。
@@ -387,11 +453,19 @@ def _采样(记录器, 日志, 状态, 去重, args, ws, 任务):
 
     if ws is None:
         ws = 连页面()
+    if ws is not None:
+        字样 = 重连中(ws)
+        if 状态.见重连(time.time(), 字样):
+            记录器.要人("断连", f"云游戏页面显示「{字样}」（连续 {int(状态.重连持续秒)} 秒）")
     if ws is None and 进程在(任务.get("pid")) and 状态.该报端口(time.time()):
         记录器.加("端口", "连不上 9222，可能刚重启；继续等")
 
     if 状态.该报停滞(time.time()):
-        if args.只观察:
+        now = time.time()
+        if 状态.重复中 and now - 状态.上次有行 <= 状态.停滞秒:
+            # 日志还在刷、只是重复同一句：不是黑屏/没动静，别刷新页面。
+            记录器.要人("停滞", f"日志 {状态.停滞秒} 秒只有重复内容，没有新进展")
+        elif args.只观察:
             记录器.加("停滞", f"日志 {状态.停滞秒} 秒没新行")
         elif ws and not 有视频(ws):
             # 没有 <video> 多半是断连/被送走，刷新等于把会话直接结束，交给人。
