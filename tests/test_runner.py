@@ -11,7 +11,7 @@ from unittest import mock
 
 from tests.helpers import RUNTIME, make_runtime
 
-from m7a import cloudgame, paths
+from m7a import cloudgame, exitcodes, paths
 
 
 def load_runner():
@@ -132,6 +132,39 @@ class StartFailureTest(unittest.TestCase):
             holder.terminate()
             holder.wait(timeout=5)
             holder.stdout.close()
+
+
+class 结束提示Test(unittest.TestCase):
+    """跑完之后最后几行：意外失败给「发给 AI」块，扫码/协议/成功不重复打路径。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.log = Path(self.tmp.name) / "1209-1200-routine.log"
+        self.log.write_text("错误截图已保存: /tmp/e.png\n", encoding="utf-8")
+
+    def 收(self, rc):
+        lines = []
+        runner._结束提示(self.log, "日常", rc, lines.append)
+        return lines
+
+    def test_意外失败给整段(self):
+        for rc in (exitcodes.ERROR, exitcodes.TIMEOUT, exitcodes.NOT_STARTED):
+            lines = self.收(rc)
+            self.assertEqual(lines[0], runner.logs.发给AI标记, rc)
+            self.assertIn("截图: /tmp/e.png", lines, rc)
+
+    def test_成功只报路径(self):
+        self.assertEqual(self.收(exitcodes.OK), [f"日志: {self.log}"])
+
+    def test_扫码和协议不再重复路径(self):
+        # 这两个码的引导块里已经打过「日志: …」，再打一遍就是重复行。
+        self.assertEqual(self.收(exitcodes.LOGIN_REQUIRED), [])
+        self.assertEqual(self.收(exitcodes.CONSENT_REQUIRED), [])
+
+    def test_被用户停掉不算失败(self):
+        self.assertEqual(self.收(exitcodes.TERMINATED), [f"日志: {self.log}"])
+        self.assertEqual(self.收(exitcodes.INTERRUPTED), [f"日志: {self.log}"])
 
 
 if __name__ == "__main__":

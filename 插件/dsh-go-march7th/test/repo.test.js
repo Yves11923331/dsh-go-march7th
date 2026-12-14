@@ -8,7 +8,8 @@ import {
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
-  findRepo, readLockPid, readPowerMode, tailTaskLog, tasksCache, updateTasks, writePowerMode, 仓库候选,
+  AI_MARK, aiBlock, findRepo, readLockPid, readPowerMode, tailTaskLog, tasksCache, updateTasks,
+  writePowerMode, 仓库候选,
 } from '../lib/repo.js'
 
 const 待删 = []
@@ -36,6 +37,32 @@ function 造插件根(repo) {
   mkdirSync(path.join(根, 'lib'), { recursive: true })
   return 根
 }
+
+/** 造一份任务日志：<repo>/运行时/日志/1209-1200-routine.log */
+function 写日志(repo, 内容) {
+  const 目录 = path.join(repo, '运行时', '日志')
+  mkdirSync(目录, { recursive: true })
+  writeFileSync(path.join(目录, '1209-1200-routine.log'), 内容, 'utf8')
+}
+
+test('aiBlock：从「发给 AI」标记行复制到末尾，没有标记就空串', () => {
+  const repo = 造仓库(临时目录())
+  写日志(repo, [
+    '跑起来了', '错误截图已保存: /tmp/x/error.png', '== 浏览器已关闭 ==',
+    '== 发给 AI（整段复制）==', '任务「日常」异常结束（码 1）。先看日志末尾。',
+    '日志: /tmp/x/1209-1200-routine.log', '截图: /tmp/x/error.png', '',
+  ].join('\n'))
+  const 块 = aiBlock(repo)
+  assert.ok(块.startsWith(AI_MARK))
+  assert.ok(块.includes('错误截图已保存') === false)   // 只要块本身，不带前面的日志
+  assert.ok(块.trimEnd().endsWith('截图: /tmp/x/error.png'))
+})
+
+test('aiBlock：成功日志里没有块', () => {
+  const repo = 造仓库(临时目录())
+  写日志(repo, '== 任务 日常 结束：成功 ==\n日志: /tmp/x/a.log\n')
+  assert.equal(aiBlock(repo), '')
+})
 
 test('仓库候选：固定四步，不写死任何用户名路径', () => {
   const 候选 = 仓库候选({

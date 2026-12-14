@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 # 面板/控制台看到「需要人动手」的标记。顺序有意义：同一条日志里
@@ -16,6 +17,12 @@ ATTENTION_MARKERS: tuple[tuple[str, str], ...] = (
     ("[没跑起来]", "failed"),
     ("结束：", "done"),
 )
+
+# 失败收尾写给 AI 的那一段。插件按这个前缀往后整段复制（lib/repo.js 的 AI_MARK），
+# 两边字面量必须一致，`tests/test_logs.py` 会盯着。改这里等于改协议。
+发给AI标记 = "== 发给 AI（整段复制）=="
+发给AI前缀 = "== 发给 AI"
+截图标记 = "错误截图已保存"
 
 
 def latest(log_dir: str | Path, *, exclude: tuple[str, ...] = ("控制台.log",)) -> Path | None:
@@ -93,3 +100,34 @@ class Follower:
         except OSError:
             return []
         return [line for line in chunk.splitlines() if line.strip()]
+
+
+def 最后错误截图(path: str | Path | None) -> str:
+    """m7a 落下的最后一张错误截图路径；没有就空串。
+
+    m7a 自己会在出错那一刻截图（浏览器还开着，画面最准），日志里留一行
+    「错误截图已保存: …」。事后我们自己再截已经晚了——浏览器早关了。
+    """
+    for line in reversed(tail(path, lines=200, width=2000)):
+        if 截图标记 not in line:
+            continue
+        m = re.search(rf"{截图标记}[:：]\s*(\S+)", line)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def 发给AI块(日志: str | Path | None, 名: str, 码: int, 结论: str = "") -> list[str]:
+    """失败收尾的「发给 AI」块：任务、码、日志、错误截图。
+
+    只给意外失败用（码 1/3/124）；扫码、协议确认、用户自己停的不算。
+    整段贴在日志最末：面板日志页只显示最后 10 行，前面再有别的行就看不全了。
+    """
+    截图 = 最后错误截图(日志)
+    说 = 结论 or f"退出码 {码}"
+    return [
+        发给AI标记,
+        f"任务「{名}」{说}（码 {码}）。先看日志末尾判断卡在哪一步；日志看不出再让我 read_image 看截图。",
+        f"日志: {日志}",
+        f"截图: {截图}" if 截图 else "截图: 无（m7a 没落图）",
+    ]

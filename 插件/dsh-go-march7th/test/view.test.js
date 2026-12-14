@@ -140,7 +140,12 @@ test('日志页：绑定 data.logName / data.p1，动作齐全', () => {
   const 文本 = JSON.stringify(v)
   assert.ok(文本.includes('data.logName'))
   assert.ok(文本.includes('data.p1'))
-  assert.deepEqual(收集动作(v), ['refresh', 'console:logs', 'log:copy', 'home'])
+  // 面板里的 text 不可选中，「复制」只能做成列表行；只留一行「失败信息」，别叠第二行。
+  assert.deepEqual(收集动作(v),
+    ['log:copyAI', 'refresh', 'console:logs', 'log:copy', 'home'])
+  const 行 = v.children.find((c) => c.type === 'list').items
+  assert.deepEqual(行.map((x) => x.action), ['log:copyAI'])
+  assert.ok(行[0].title && 行[0].subtitle)
 })
 
 test('版本行：只在主控台画一处，值来自插件的 package.json', () => {

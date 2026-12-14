@@ -115,5 +115,50 @@ class FollowerTest(unittest.TestCase):
         self.assertEqual(f.read_new(), [])
 
 
+class 发给AITest(unittest.TestCase):
+    """失败收尾那段「发给 AI」的块：它是给人整段复制的，格式别乱。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.log = Path(self.tmp.name) / "1209-1200-routine.log"
+
+    def 写(self, *行):
+        self.log.write_text("\n".join(行) + "\n", encoding="utf-8")
+
+    def test_最后错误截图取最新一条(self):
+        self.写(
+            "错误截图已保存: /tmp/old.png",
+            "INFO 还在跑",
+            "\x1b[92mINFO\x1b[0m | 错误截图已保存: /tmp/new.png",
+        )
+        self.assertEqual(logs.最后错误截图(self.log), "/tmp/new.png")
+
+    def test_没有截图就是空串(self):
+        self.写("跑起来了", "== 任务 日常 结束：异常结束 ==")
+        self.assertEqual(logs.最后错误截图(self.log), "")
+        self.assertEqual(logs.最后错误截图(None), "")
+
+    def test_块含任务码日志截图且贴在最后(self):
+        行 = logs.发给AI块(self.log, "日常", 1, "异常结束")
+        self.assertEqual(行[0], logs.发给AI标记)
+        self.assertIn("日常", 行[1])
+        self.assertIn("码 1", 行[1])
+        self.assertIn(str(self.log), 行[2])
+        self.assertTrue(行[3].startswith("截图: 无"))     # 没截图也要说清楚，别让 AI 去猜
+        self.assertLessEqual(len(行), 5)
+
+    def test_有截图时带上绝对路径(self):
+        self.写("错误截图已保存: /tmp/e.png")
+        行 = logs.发给AI块(self.log, "清体力", 124, "超时被停止")
+        self.assertEqual(行[3], "截图: /tmp/e.png")
+
+    def test_标记和插件里的一致(self):
+        """Python 写、插件读同一个前缀：改一边忘了另一边，复制按钮就永远说「没有失败块」。"""
+        插件源 = (Path(__file__).resolve().parents[1] / "插件" / "dsh-go-march7th" / "lib" / "repo.js")
+        self.assertIn(f"AI_MARK = '{logs.发给AI前缀}'", 插件源.read_text(encoding="utf-8"))
+        self.assertTrue(logs.发给AI标记.startswith(logs.发给AI前缀))
+
+
 if __name__ == "__main__":
     unittest.main()

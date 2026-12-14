@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from m7a import (cloudgame, config, cdp, exitcodes, locks, paths, procs, state,  # noqa: E402
-                 tasks, version, watcher)
+                 tasks, version, watcher, logs)
 
 P = paths.default()
 DEBUG_PORT = 9222
@@ -199,6 +199,20 @@ def _等m7a(p: subprocess.Popen, 超时: int, 名: str, 说) -> int:
         return exitcodes.TIMEOUT
 
 
+def _结束提示(日志: Path, 名: str, rc: int, 说) -> None:
+    """收尾最后几行：意外失败给一段能直接粘给 AI 的话，其余只报日志路径。
+
+    - 码 1/3/124 是「该查一查」的失败：带上日志和 m7a 的错误截图，整段可复制。
+    - 码 4/5 的引导里已经打过日志路径，这里不再重复（以前会连打两行）。
+    - 块必须贴在日志最末：面板日志页只显示最后 10 行。
+    """
+    if rc in (exitcodes.ERROR, exitcodes.NOT_STARTED, exitcodes.TIMEOUT):
+        for 行 in logs.发给AI块(日志, 名, rc, exitcodes.describe(rc)):
+            说(行)
+    elif rc not in (exitcodes.LOGIN_REQUIRED, exitcodes.CONSENT_REQUIRED):
+        说(f"日志: {日志}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument("任务", nargs="?", default="", help="序号 / 中文名 / task id")
@@ -306,6 +320,11 @@ def main() -> int:
                     rc = _等m7a(p, args.超时, task.name, 说)
                 finally:
                     stop.set()
+            except 启动失败 as e:
+                # 预热/大厅阶段的失败：这时日志已经开着，原因要落到日志里，
+                # 不能只写 stderr——面板读的是任务日志，看不到 stderr。
+                说(f"== 没跑起来：{e} ==")
+                rc = exitcodes.NOT_STARTED
             finally:
                 收掉m7a()
                 if 保留浏览器:
@@ -318,8 +337,9 @@ def main() -> int:
             if mode == "low" and rc not in (exitcodes.OK, exitcodes.TIMEOUT,
                                             exitcodes.INTERRUPTED, exitcodes.TERMINATED):
                 说("提示：低功耗模式画质较低，可能是识别失败；切回标准模式重试。")
-            说(f"日志: {日志}")
-            return rc if rc is not None else exitcodes.ERROR
+            rc = rc if rc is not None else exitcodes.ERROR
+            _结束提示(日志, task.name, rc, 说)
+            return rc
     finally:
         lock.release()
 

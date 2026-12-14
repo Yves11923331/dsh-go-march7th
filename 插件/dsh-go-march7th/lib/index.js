@@ -9,13 +9,14 @@ import { appendFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
-  RUNS, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readConsoleToken, readLockPid,
-  readPowerMode, run, stopConsole, taggedBrowserPids, tailTaskLog, writePowerMode,
+  RUNS, aiBlock, closeTaggedBrowsers, consolePid, findRepo, launchConsole, launchTask, readConsoleToken,
+  readLockPid, readPowerMode, run, stopConsole, taggedBrowserPids, tailTaskLog, writePowerMode,
 } from './repo.js'
 import {
   任务, 任务表, 快照, 作废, 唤醒, 订阅状态, 条文案, 截, 记启动, 状态, 配置, 键,
 } from './status.js'
 import { consoleView, logView, maintView, recordsView, words } from './view.js'
+import { 取服务, 投递指令 } from './services.js'
 
 export const name = 'dsh-go-march7th'
 
@@ -300,28 +301,18 @@ function 开跑(scope, event) {
 }
 
 /** 新对话的第一句话：流程、边界、记录都写死，别让新会话自己发挥。
- *  明确写「你自己跑」：新对话里不要再开子代理。 */
+ *  明确写「你自己跑」：新对话里不要再开子代理。
+ *  不再写「标题应该是…」：指令由插件直接投进新会话（见 投递指令），
+ *  不需要模型再自己核对标题，那行只会让它在标题对不上时停下来。 */
 function 陪跑对话指令(任务名) {
   return [
-    `三月七「开始运行 + AI 陪跑」：任务「${任务名}」已经由面板起来了。你在这个新对话里自己跟，不要开子代理、不要委派给别人。`,
-    `这个对话的标题应该是「AI 陪跑 · ${任务名}」；如果不是，说明指令发到了别的对话——先提醒用户切到它，不要在这里动手。`,
+    `三月七「开始运行 + AI 陪跑」：任务「${任务名}」已经由面板起来了，这个对话就是它的陪跑。你在这里自己跟，不要开子代理、不要委派给别人。`,
     '1. 先 `python3 运行时/面板.py` 确认在跑；然后你自己用 bash 后台起 `python3 运行时/陪跑.py attach`，每 30 秒看一次它的输出。',
     '2. 它写 `私人/介入记录/求助-*.md` 时，读简报 + `出问题怎么办.md` 判断；要动状态先问用户拿原话，再走 `python3 运行时/操作.py <动作> --同意 "<原话>"`。',
     '3. 每次自愈或人工介入处理完，用 `python3 运行时/介入.py 记 <id> "<看到什么、做了什么、结果>"` 写回记录——这就是以后能上传的那一条。',
     '4. 要提到 GitHub：`python3 运行时/介入.py 链接 <id>`（已脱敏），**提交由用户在浏览器点**，你不要自己开链接。',
     '5. 不点同意/协议/支付、不扫码、不 kill -9；任务结束就收工，把结果用一句人话汇报给用户。',
   ].join('\n')
-}
-
-/** 从一层 ctx 上取服务：Cordis 用 get()，直接挂属性时也能取到。 */
-function 取服务(ctx, name) {
-  for (const c of [ctx, ctx?.root]) {
-    try {
-      const v = c?.get?.(name)
-      if (v) return v
-    } catch { /* get 不可用就退回属性 */ }
-  }
-  return ctx?.[name] ?? ctx?.root?.[name]
 }
 
 /** 新建对话失败要能事后查：原因写 runs/copilot.log，不靠猜。 */
@@ -333,11 +324,12 @@ function 记陪跑日志(行) {
 }
 
 /** 新开一个普通对话给陪跑：低推理，只改这一个会话，不动全局默认。
- *  指令不自动发送，由调用方放进输入框让用户点发送；宿主没有这些服务时抛错。 */
-async function 开陪跑对话(hostCtx, 任务名) {
+ *  指令直接投进这个会话让它自己开跑（和 dsh-session-relay 建会话后一样），
+ *  不放输入框、不要求用户切过去点发送；宿主没有这些服务时抛错。 */
+async function 开陪跑对话(hostCtx, 任务名, 引擎 = {}) {
   const repo = findRepo()
-  const registry = 取服务(hostCtx, 'workspaceRegistry')
-  const controller = 取服务(hostCtx, 'sessionController')
+  const registry = 引擎.registry ?? 取服务(hostCtx, 'workspaceRegistry')
+  const controller = 引擎.controller ?? 取服务(hostCtx, 'sessionController')
   if (!controller?.create) throw new Error('sessionController 不可用')
   if (!registry) throw new Error('workspaceRegistry 不可用')
   记陪跑日志(`开始：repo=${repo?.dir}`)
@@ -355,9 +347,13 @@ async function 开陪跑对话(hostCtx, 任务名) {
   const found = await controller.resolveAgent(created.sessionId)
   const agent = found?.agent
   if (!agent) throw new Error('新会话没起来')
-  // 标题让用户一眼认出来；失败不影响陪跑。
+  // 标题让用户一眼认出来；失败不影响陪跑。先写标题再投指令：标题来源成 user 之后，
+  // DSH 的自动标题（按第一条消息生成）就不会再覆盖它。
+  const 标题 = `AI 陪跑 · ${任务名}`
+  let 标题写好 = false
   try {
-    await controller.rename?.({ sessionId: created.sessionId, title: `AI 陪跑 · ${任务名}` })
+    await controller.rename?.({ sessionId: created.sessionId, title: 标题 })
+    标题写好 = typeof controller.rename === 'function'
   } catch (e) { 记陪跑日志(`改标题失败：${e}`) }
   // 推理调到低；provider / model 跟随当前默认，读不到就用工作区这套。
   let base = {}
@@ -369,8 +365,36 @@ async function 开陪跑对话(hostCtx, 任务名) {
   }
   try {
     await 取服务(hostCtx, 'llm')?.resolveCallConfig?.(selection)   // 先校验，别让会话带着无效路由
-    agent.model?.select?.(selection)
-  } catch { /* 选不了就按默认强度跑，不影响陪跑本身 */ }
+    if (typeof controller.selectModel === 'function') {
+      await controller.selectModel({ sessionId: created.sessionId, ...selection })
+    } else {
+      agent.model?.select?.(selection)
+    }
+  } catch {
+    try { agent.model?.select?.(selection) } catch { /* 选不了就按默认强度跑 */ }
+  }
+  // 投递失败要单独标出来：会话已经建好，和「连会话都没建起来」不是一回事。
+  let 投递错 = null
+  try {
+    const 投递 = await 投递指令(hostCtx, created.sessionId, 陪跑对话指令(任务名), 引擎)
+    记陪跑日志(`投递：落盘=${投递.落盘}`)
+  } catch (e) {
+    记陪跑日志(`投递失败：${e?.stack ?? e}`)
+    投递错 = e
+  }
+  // 第一个 rename 可能因为会话刚建好还没加载而失败；投递之后它一定活着，补一次。
+  // 投递失败也补：至少用户能按标题找到那个会话。
+  if (!标题写好) {
+    try {
+      await controller.rename?.({ sessionId: created.sessionId, title: 标题 })
+      记陪跑日志('补改标题成功')
+    } catch (e) { 记陪跑日志(`补改标题失败：${e}`) }
+  }
+  if (投递错) {
+    const 错 = new Error(String(投递错?.message ?? 投递错))
+    错.阶段 = '投递'
+    throw 错
+  }
   记陪跑日志(`完成：低推理=${selection.provider}/${selection.model}/${selection.reasoningEffort}`)
   return created.sessionId
 }
@@ -379,6 +403,15 @@ export function apply(ctx) {
   // 新会话要用引擎服务（sessionController / workspaceRegistry）：用根 ctx，
   // 不用 dshGo 注入出来的那层，免得服务看不见。
   const hostCtx = ctx
+  // 新对话要的服务用 inject 声明依赖：0.3 起 ctx.root 要 inject 才许摸，
+  // 光靠 get() 不一定看得见。拿不到就一直空着，开陪跑时再报人话，不影响面板其它功能。
+  const 引擎 = { controller: null, registry: null, sessions: null }
+  ctx.inject(['sessionController', 'workspaceRegistry'], (c) => {
+    引擎.controller = c.sessionController ?? null
+    引擎.registry = c.workspaceRegistry ?? null
+  })
+  // 落盘确认用的服务单独声明：它要是没挂上，控制器/工作区照样能用，只是少了「落盘=？」。
+  ctx.inject(['sessions'], (c) => { 引擎.sessions = c.sessions ?? null })
   ctx.inject(['dshGo'], (ctx) => {
     void 快照(true).catch(() => {})
 
@@ -474,6 +507,14 @@ export function apply(ctx) {
         const t = repo ? tailTaskLog(repo.dir, 400) : { text: '' }
         if (!t.text) return { toast: 截(w.emptyLog, 40) }
         return { copy: t.text.slice(-7900), toast: 截(w.logCopied, 40) }
+      },
+      // 失败那一段（任务 + 码 + 日志 + 错误截图）：整段进剪贴板，用户自己决定发给谁。
+      'log:copyAI': (scope, event) => {
+        const w = 语言(event)
+        const repo = findRepo()
+        const 块 = repo ? aiBlock(repo.dir) : ''
+        if (!块) return { toast: 截(w.logAiNone, 40) }
+        return { copy: 块, toast: 截(w.logAiDone, 40) }
       },
       maint: () => ({ open: 'panel:maint' }),
       records: () => ({ open: 'panel:records' }),
@@ -677,7 +718,7 @@ export function apply(ctx) {
           return 开跑(scope, event)
         },
         // 开始运行 + AI 陪跑：同一个开关逻辑（在跑就是停），空闲时起任务并新开一个低推理对话。
-        // 指令只放进输入框，不自动发送；不在当前对话里起子代理，也不退回当前对话。
+        // 指令由插件直接投进新会话（followup），新会话自己开跑；不在当前对话里起子代理。
         'run:aiCopilot': (scope, event) => {
           const w = 语言(event)
           const repo = findRepo()
@@ -706,19 +747,15 @@ export function apply(ctx) {
               }
               if (!起来了) return { toast: 截(w.startSlow, 40) }
               // 延迟结果只能带 insert/copy/toast/patch；不返回 refresh。
-              // 新建的对话不一定自动聚焦：指令同时放输入框和剪贴板，切过去粘一下就能发。
+              // 开陪跑对话会顺手把指令投进去，用户不用切过去粘：标题和「在跑」在新会话里同时成立。
               try {
-                await 开陪跑对话(hostCtx, r.task.name)
-                const 指令 = 陪跑对话指令(r.task.name)
-                return {
-                  insert: 指令, copy: 指令,
-                  toast: 截(w.aiRunReady, 40),
-                  patch: { ...按钮字段(w, true), hintText: '' },
-                }
+                await 开陪跑对话(hostCtx, r.task.name, 引擎)
+                return { toast: 截(w.aiRunReady, 40), patch: { ...按钮字段(w, true), hintText: '' } }
               } catch (e) {
                 记陪跑日志(`新建对话失败：${e?.stack ?? e}`)
                 const why = String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 18)
-                return { toast: 截(`${w.aiRunWhy}${why}`, 40) }
+                const 前缀 = e?.阶段 === '投递' ? w.aiRunNoSend : w.aiRunWhy
+                return { toast: 截(`${前缀}${why}`, 40) }
               }
             },
           }

@@ -357,6 +357,19 @@ export function writePowerMode(repo, mode) {
   return m
 }
 
+/** 失败日志里那段「发给 AI」的块：从标记行到文件末尾（块由 跑任务.py 贴在最后）。
+ *  字面量和 `运行时/m7a/logs.py` 的 `发给AI标记` 一致，改一边要在两边同时改。 */
+export const AI_MARK = '== 发给 AI'
+
+/** 取不到就返回空串：调用方据此给一句「这段日志里没有失败块」。 */
+export function aiBlock(repoDir) {
+  const t = tailTaskLog(repoDir, 400)
+  if (!t.text) return ''
+  const lines = t.text.split('\n')
+  const 起 = lines.findLastIndex((line) => line.startsWith(AI_MARK))
+  return 起 < 0 ? '' : lines.slice(起).join('\n')
+}
+
 /** 和网页控制台「日志」页读同一份：运行时/日志 下最新的任务日志，兜底 控制台.log。
  *  只读尾部 64KB，避免把几十 MB 的日志拉进来；去 ANSI、截断超长行。 */
 export function tailTaskLog(repoDir, maxLines = 12, limit = 64 * 1024) {
