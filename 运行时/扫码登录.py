@@ -172,6 +172,9 @@ def main():
             return 0
         ok = 等待(session, ctx, 图, a.超时)
         print("已登录" if ok else "等待超时，仍需要扫码", flush=True)
+        if ok:
+            import 登录态
+            登录态.标记已验证("qr")
         return 0 if ok else 4
     finally:
         try:

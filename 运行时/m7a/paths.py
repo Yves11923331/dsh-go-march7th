@@ -54,6 +54,11 @@ class Paths:
         return self.runtime / ".陪跑.json"
 
     @property
+    def login_verified(self) -> Path:
+        """最近一次确认「页面已登录」的时间（只存时间，不存凭证）。"""
+        return self.runtime / ".登录验证.json"
+
+    @property
     def source(self) -> Path:
         return self.runtime / ".源.json"
 

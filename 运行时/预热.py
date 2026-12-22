@@ -249,6 +249,7 @@ def main():
         if ls.get("lobby") and sess.has_login_cookie(profile):
             n = sess.snapshot(profile, backup)
             print(f"登录态已快照 {n} 项 -> {backup}", flush=True)
+            sess.标记已验证("lobby")
 
         if args.shot:
             d.save_screenshot(args.shot)

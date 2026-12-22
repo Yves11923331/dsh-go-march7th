@@ -10,12 +10,13 @@ from tests.helpers import make_runtime
 from m7a import paths
 
 
-def make_cookie_db(path: Path, names=()) -> Path:
+def make_cookie_db(path: Path, names=(), expires=()) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path)
     try:
-        con.execute("create table cookies(name text)")
+        con.execute("create table cookies(name text, expires_utc integer)")
         con.executemany("insert into cookies(name) values (?)", [(n,) for n in names])
+        con.executemany("insert into cookies(name, expires_utc) values (?, ?)", expires)
         con.commit()
     finally:
         con.close()
@@ -50,6 +51,13 @@ class LoginStateTest(unittest.TestCase):
     def test_legacy_cookie_location(self):
         make_cookie_db(self.profile / "Default/Cookies", ("account_mid_v2",))
         self.assertIs(登录态.login_state(self.profile), True)
+
+    def test_login_expires_reads_expiry(self):
+        exp = 1_800_000_000
+        webkit = (exp + 11644473600) * 1_000_000
+        make_cookie_db(self.profile / "Default/Network/Cookies",
+                       expires=(("ltoken", webkit),))
+        self.assertEqual(登录态.login_expires(self.profile), exp)
 
 
 class SnapshotRestoreTest(unittest.TestCase):
@@ -91,12 +99,33 @@ class SnapshotRestoreTest(unittest.TestCase):
     def test_describe_shape(self):
         dest = self.root / "backup"
         登录态.snapshot(self.profile, dest)
-        d = 登录态.describe(self.profile, dest)
-        self.assertEqual(set(d), {"profile", "backup_exists", "profile_logged_in",
-                                  "backup_logged_in"})
+        d = 登录态.describe(self.profile, dest, verified={"at": 1234, "source": "test"})
+        self.assertEqual(set(d), {
+            "profile", "backup_exists", "profile_logged_in", "backup_logged_in",
+            "profile_login_expires", "backup_login_expires", "verified_at", "verified_source"})
         self.assertTrue(d["backup_exists"])
         self.assertIs(d["profile_logged_in"], True)
         self.assertIs(d["backup_logged_in"], True)
+        self.assertEqual(d["verified_at"], 1234)
+        self.assertEqual(d["verified_source"], "test")
+
+
+class VerifiedMarkerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.p = paths.Paths(make_runtime(Path(self.tmp.name)))
+
+    def test_marker_roundtrip_and_throttle(self):
+        self.assertEqual(登录态.标记已验证("console", now=1000, p=self.p), 1000)
+        self.assertEqual(登录态.读验证(self.p), {"at": 1000, "source": "console"})
+        self.assertEqual(登录态.标记已验证("console", now=1005, 最小间隔=20, p=self.p), 1000)
+        self.assertEqual(登录态.标记已验证("lobby", now=1030, 最小间隔=20, p=self.p), 1030)
+        self.assertEqual(登录态.读验证(self.p)["source"], "lobby")
+
+    def test_corrupt_marker_reads_as_zero(self):
+        self.p.login_verified.write_text("not json", encoding="utf-8")
+        self.assertEqual(登录态.读验证(self.p), {"at": 0, "source": ""})
 
 
 class DefaultsTest(unittest.TestCase):

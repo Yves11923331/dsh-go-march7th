@@ -52,6 +52,10 @@ def 登录信息(cfg: confmod.Config | None) -> dict:
             "profile": d.get("profile_logged_in"),
             "backup": d.get("backup_logged_in"),
             "backup_exists": bool(d.get("backup_exists")),
+            "profile_login_expires": d.get("profile_login_expires", 0),
+            "backup_login_expires": d.get("backup_login_expires", 0),
+            "verified_at": d.get("verified_at", 0),
+            "verified_source": d.get("verified_source", ""),
         }
     except Exception as e:                                # 读不出来 ≠ 没登录
         return {"profile": None, "backup": None, "backup_exists": False,
@@ -103,6 +107,15 @@ def 快照(p: paths.Paths | None = None) -> dict:
     tail = logs.tail(log)
     probe = locks.probe(paths_.lock)
     task_state = state.read_object(paths_.task_state)
+    last = 上次结果(task_state)
+    login = 登录信息(cfg)
+    attention = "running" if probe.running else logs.attention(tail)
+    # 已登录后的“需要重新登录”是登录前的旧结果；新的页面确认要能盖住它。
+    if attention == "login" and login.get("profile") is True:
+        verified = int(login.get("verified_at") or 0)
+        last_at = int(last.get("at") or 0) if last else 0
+        if verified > last_at:
+            attention = ""
     return {
         "ok": True,
         "repo": str(paths_.repo),
@@ -111,13 +124,13 @@ def 快照(p: paths.Paths | None = None) -> dict:
         "config": {"ok": not missing, "missing": missing, "warnings": warnings},
         "tasks": tasks.as_json(),
         "run": 运行信息(probe, task_state),
-        "last": 上次结果(task_state),
+        "last": last,
         "log": {"name": log.name if log else "",
                 "mtime": int(log.stat().st_mtime) if log else 0,
                 "tail": tail},
-        "login": 登录信息(cfg),
+        "login": login,
         "storage": 存储信息(cfg, paths_),
-        "attention": "running" if probe.running else logs.attention(tail),
+        "attention": attention,
         "now": int(time.time()),
     }
 

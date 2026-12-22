@@ -141,9 +141,42 @@ export function 结果文案(code, w) {
   }
 }
 
+/**
+ * 登录态不是「cookie 文件里有没有名字」这么简单：
+ * 页面检查过（verified_at）的时间比最后一次「需要登录」（exit 4）新，才算真的登录过；
+ * 登录 cookie 的到期时间比备份新，说明备份落后了。
+ * 只有本地有凭证但页面刚刚要过登录时，显示「登录已失效」，不再硬说已登录。
+ */
+function 登录事实(snap) {
+  const l = snap?.login ?? {}
+  const last = snap?.last && Number.isFinite(Number(snap.last.code)) ? snap.last : null
+  const 有凭证 = l.profile === true
+  const verifiedAt = Number(l.verified_at) || 0
+  const lastAt = last ? Number(last.at) || 0 : 0
+  const 凭证过期 = 有凭证 && Number(l.profile_login_expires) > 0
+    && Number(l.profile_login_expires) <= Math.floor(Date.now() / 1000)
+  const 登录失败未刷新 = Boolean(有凭证 && last && last.code === 4 && verifiedAt <= lastAt)
+  const 失效 = 有凭证 && (登录失败未刷新 || 凭证过期)
+  const 已登录 = 有凭证 && !失效
+  const 重新登录 = Boolean(有凭证 && last && last.code === 4 && verifiedAt > lastAt)
+  const pExp = Number(l.profile_login_expires) || 0
+  const bExp = Number(l.backup_login_expires) || 0
+  const 备份旧 = Boolean(有凭证 && l.backup === true && pExp > 0 && bExp > 0
+    && pExp > bExp + 60)
+  const 需快照 = Boolean(有凭证 && (l.backup !== true || 备份旧))
+  return { 有凭证, 未登录: l.profile === false, 失效, 已登录, 重新登录,
+    备份旧, 需快照, verifiedAt, lastAt }
+}
+
 export function 登录文案(snap, w) {
   const l = snap?.login ?? {}
-  if (l.profile === true) return l.backup === true ? w.loggedInBackup : w.loggedInNoBackup
+  const f = 登录事实(snap)
+  if (f.失效) return w.loginStale
+  if (l.profile === true) {
+    if (l.backup !== true) return w.loggedInNoBackup
+    if (f.备份旧) return w.loggedInStaleBackup
+    return w.loggedInBackup
+  }
   if (l.profile === false) return w.loggedOut
   return w.unknown
 }
@@ -168,7 +201,8 @@ export function 状态(snap, w) {
   // 登录态是「现在」的事实；last / attention 只是过去某次运行留下的证据。
   // 两者冲突时以现在为准，否则登录成功后旧的 exit 4 会一直把状态条钉在「待扫码登录」。
   const 登录 = snap?.login ?? {}
-  const 已登录 = 登录.profile === true
+  const 事实 = 登录事实(snap)
+  const 已登录 = 事实.已登录
   const 未登录 = 登录.profile === false
   const 起 = 最近启动
   const 起内 = Boolean(起) && Date.now() - 起.at < 启动窗口
@@ -196,7 +230,7 @@ export function 状态(snap, w) {
   else if (!running) {
     if (结果新鲜) {
       if (last.code === 5) hintKind = 'consent'
-      // 已经读到登录凭证时，旧的 exit 4 只是登录之前的记录，不能再让人扫码。
+      // 除非之后页面又确认过登录（verified_at 更新），否则 exit 4 就是当前失效的证据。
       else if (last.code === 4 && !已登录) hintKind = 'login'
       else if (last.code === 3) hintKind = 'fail'
     }
@@ -205,15 +239,15 @@ export function 状态(snap, w) {
     if (!hintKind && snap?.attention === 'login' && !已登录) hintKind = 'login'
     // 现在确实没有登录凭证：直接提示扫码，不用等下一次跑任务再发现。
     // 放在协议/失败之后，避免把更具体的「待确认协议」「上次没跑起来」挤掉。
-    if (!hintKind && 未登录) hintKind = 'login'
+    if (!hintKind && (未登录 || 事实.失效)) hintKind = 'login'
   }
   // 兜底：任何路径都不许让「待扫码」压过已经确认的登录态。
   if (hintKind === 'login' && 已登录) hintKind = ''
   // 陪跑卡住比「在跑」更该被看见：状态条变黄，点开有求助简报。
   if (陪跑需介入(snap)) hintKind = 'help'
 
-  // 登录了却没备份：主页单独一条红色提示（点它去「维护」快照）。有备份时是空数组，整块不显示。
-  const 未备份 = snap?.login?.profile === true && snap?.login?.backup !== true
+  // 登录了却没备份 / 备份旧了：主页单独一条红色提示（点它去「维护」快照）。
+  const 需快照 = 事实.需快照
 
   return {
     running,
@@ -233,16 +267,21 @@ export function 状态(snap, w) {
         ? `${w.running} · ${名}${mins ? ` ${mins}${w.minute}` : ''}`
         : (snap && snap.ok === false ? `${w.idle} · ${w.readFail}` : w.idle)),
     lastText: last
-      ? `${lastTask ? `${lastTask.no} ${lastTask.name}` : `#${last.no}`} · ${结果文案(last.code, w)} · ${时间差(last.at, w)}`
+      ? `${lastTask ? `${lastTask.no} ${lastTask.name}` : `#${last.no}`} · ${结果文案(last.code, w)} · ${时间差(last.at, w)}${事实.重新登录 ? w.relogged : ''}`
       : w.none,
-    hintText: 建议文案(snap, { w, running, hintKind, last, 未备份 }),
-    // 未备份那条建议走红色提示行，不再混在灰字里：颜色能看见，点一下就去「维护」。
-    backupHint: 未备份 ? [{ title: w.backupWarn, subtitle: w.hintSnapshot, tone: 'bad', action: 'maint' }] : [],
+    hintText: 建议文案(snap, { w, running, hintKind, last, 需快照, 登录失效: 事实.失效 }),
+    // 没备份/备份旧了走红色提示行，不再混在灰字里：颜色能看见，点一下就去「维护」。
+    backupHint: 需快照
+      ? [{ title: 事实.备份旧 ? w.backupWarnOld : w.backupWarn,
+          subtitle: w.hintSnapshot, tone: 'bad', action: 'maint' }]
+      : [],
     loginText: 登录文案(snap, w),
-    // 登录态用颜色说话：没登录红、读不出来黄、已登录不上色。
-    loginTone: snap?.login?.profile === true ? '' : (snap?.login?.profile === false ? 'bad' : 'warn'),
+    // 登录态用颜色说话：没登录/已失效红；备份缺失或旧了黄；其它按原来。
+    loginTone: (未登录 || 事实.失效) ? 'bad'
+      : (事实.已登录 && (登录.backup !== true || 事实.备份旧)) ? 'warn'
+        : (登录.profile === true ? '' : 'warn'),
     storageText: 存储文案(snap, w),
-    backupText: snap?.login?.backup_exists ? w.backupOk : w.backupNone,
+    backupText: 登录.backup_exists ? (事实.备份旧 ? w.backupOld : w.backupOk) : w.backupNone,
     logName: snap?.log?.name ?? '',
   }
 }
@@ -255,13 +294,15 @@ function 建议文案(snap, ctx) {
   const w = ctx.w
   if (ctx.hintKind) {
     return {
-      consent: w.hintConsent, login: w.hintLogin, fail: w.hintFail, setup: w.hintSetup,
+      consent: w.hintConsent,
+      login: ctx.登录失效 ? w.hintLoginStale : w.hintLogin,
+      fail: w.hintFail, setup: w.hintSetup,
       help: w.hintHelp,
     }[ctx.hintKind] ?? ''
   }
   if (ctx.running) return ''
-  // 已登录但没备份：这条建议由主页的红色提示行承担，灰字里不再重复一遍。
-  if (ctx.未备份) return ''
+  // 已登录但没备份/备份旧了：这条建议由主页的红色提示行承担，灰字里不再重复一遍。
+  if (ctx.需快照) return ''
   if (!ctx.last && snap?.config?.ok !== false) return w.hintFirstRun
   return ''
 }

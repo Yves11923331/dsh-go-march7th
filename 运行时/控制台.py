@@ -224,16 +224,18 @@ def 登录状态():
     import 登录输入
     try:
         with 登录输入.会话() as s:
-            return 200, s.状态()
+            st = s.状态()
+        if st.get("logged_in"):
+            try:
+                import 登录态
+                登录态.标记已验证("console", 最小间隔=20)
+            except Exception:                         # noqa: BLE001 —— 只影响“已验证”标记
+                pass
+        return 200, st
     except 登录输入.无浏览器:
         return 200, {"open": False,
                      "error": "没找到运行中的浏览器：先回面板跑一次任务，让它停在「需要登录」"
                               "（退出码 4，浏览器会保留），再回来点「登录 / 扫码」。"}
-    except 登录输入.无登录框:
-        return 200, {"open": False,
-                     "hint": "没检测到登录框：可能已经登录，也可能游戏还没打开。"
-                             "刚登录成功的话：先回面板「维护 → 关云游戏浏览器」正常退出"
-                             "（让 cookie 落盘），再跑任务；浏览器开着会按分钟计费。"}
     except Exception as e:  # noqa: BLE001
         return 200, {"open": False, "error": f"读登录框失败：{e}"}
 
@@ -476,8 +478,18 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/login/shot":
             import 登录输入
             try:
-                with 登录输入.会话() as s:
-                    data, _w, _h = s.截图()
+                框 = None
+                if all(k in q for k in ("x", "y", "w", "h")):
+                    try:
+                        x, y, w, h = (float(q[k][0]) for k in ("x", "y", "w", "h"))
+                        缩放 = float(q.get("s", ["1"])[0] or 1)
+                    except (ValueError, IndexError):
+                        x = y = w = h = 0
+                        缩放 = 1.0
+                    if w > 0 and h > 0 and w <= 1920 and h <= 1920:
+                        框 = {"x": max(0.0, x), "y": max(0.0, y), "w": w, "h": h}
+                with 登录输入.会话() as 会话:
+                    data, _w, _h = 会话.截图(框, scale=缩放) if 框 else 会话.截图()
                 self._send(200, data, "image/png")
             except Exception:  # noqa: BLE001
                 self._send(503, b"", "image/png")
@@ -598,7 +610,8 @@ class Handler(BaseHTTPRequestHandler):
                 print(f"[画面按键] 没生效：{原因}", flush=True)
             return self._send(200 if ok else 409, json.dumps(
                 {"ok": ok, "error": "" if ok else 原因}, ensure_ascii=False))
-        if url.path in ("/login/fill", "/login/click", "/login/tap"):
+        if url.path in ("/login/fill", "/login/click", "/login/tap",
+                        "/login/agree", "/login/cap"):
             try:
                 body = self._body()
             except (ValueError, TypeError):
@@ -608,6 +621,10 @@ class Handler(BaseHTTPRequestHandler):
                     code, obj = 登录动作("填", body.get("i"), body.get("v"))
                 elif url.path == "/login/click":
                     code, obj = 登录动作("点", body.get("i"))
+                elif url.path == "/login/agree":
+                    code, obj = 登录动作("设协议", body.get("checked"))
+                elif url.path == "/login/cap":
+                    code, obj = 登录动作("验证码动作", body.get("k"))
                 else:
                     code, obj = 登录动作("点坐标", body.get("x"), body.get("y"))
             except (ValueError, TypeError):

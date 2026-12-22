@@ -116,10 +116,11 @@ test('启动中：点过开始但锁还没写出来，按在跑显示', async ()
   assert.ok(s2.lastText.includes(w.ok))
 })
 
-test('旧 exit 4 但现在已经登录：不提示扫码', () => {
+test('旧 exit 4 但之后页面确认过登录：不提示扫码', () => {
   // 真实踩过的坑：登录成功后，登录之前留下的 exit 4 一直把状态条钉在「待扫码」。
   const snap = 快照({
     last: { no: 1, name: '日常', code: 4, at: 秒(-300) },
+    login: { profile: true, backup: true, backup_exists: true, verified_at: 秒(-60) },
     attention: 'login',
   })
   const s = 状态(snap, w)
@@ -130,6 +131,60 @@ test('旧 exit 4 但现在已经登录：不提示扫码', () => {
   const 条 = 条文案(s, w)
   assert.equal(条.icon, 'robot')
   assert.equal(条.text, 截(w.stripIdle, 24))
+  assert.ok(s.lastText.includes(w.relogged))
+})
+
+test('本地还有旧 cookie，但页面刚要求重新登录：显示登录已失效', () => {
+  // 旧凭证看着还在，服务端已经不认了：别把“有 cookie”当成“已登录”。
+  const snap = 快照({
+    last: { no: 1, name: '日常', code: 4, at: 秒(-60) },
+    login: { profile: true, backup: true, backup_exists: true, verified_at: 秒(-3600) },
+    attention: 'login',
+  })
+  const s = 状态(snap, w)
+  assert.equal(s.hintKind, 'login')
+  assert.equal(s.hintText, w.hintLoginStale)
+  assert.equal(s.loggedIn, false)
+  assert.equal(s.loginText, w.loginStale)
+  assert.equal(s.loginTone, 'bad')
+  assert.equal(条文案(s, w).icon, 'qr')
+})
+
+test('登录 cookie 已过期：即使没有新任务，也提示重新登录', () => {
+  const snap = 快照({
+    login: { profile: true, backup: true, backup_exists: true,
+      profile_login_expires: 秒(-60), backup_login_expires: 秒(-60) },
+  })
+  const s = 状态(snap, w)
+  assert.equal(s.hintKind, 'login')
+  assert.equal(s.hintText, w.hintLoginStale)
+  assert.equal(s.loginText, w.loginStale)
+})
+
+test('备份旧了：明确提示再快照', () => {
+  const snap = 快照({
+    login: { profile: true, backup: true, backup_exists: true,
+      profile_login_expires: 秒(3600 * 24 * 365),
+      backup_login_expires: 秒(3600 * 24 * 300) },
+  })
+  const s = 状态(snap, w)
+  assert.equal(s.loginText, w.loggedInStaleBackup)
+  assert.equal(s.loginTone, 'warn')
+  assert.equal(s.backupText, w.backupOld)
+  assert.equal(s.backupHint.length, 1)
+  assert.equal(s.backupHint[0].title, w.backupWarnOld)
+})
+
+test('备份跟上最新登录后不再提示旧备份', () => {
+  const t = 秒(3600 * 24 * 365)
+  const snap = 快照({
+    login: { profile: true, backup: true, backup_exists: true,
+      profile_login_expires: t, backup_login_expires: t },
+  })
+  const s = 状态(snap, w)
+  assert.equal(s.loginText, w.loggedInBackup)
+  assert.equal(s.backupText, w.backupOk)
+  assert.deepEqual(s.backupHint, [])
 })
 
 test('日志尾巴说 login，但已经登录：同样不提示扫码', () => {

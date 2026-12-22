@@ -159,22 +159,38 @@ li.disabled .tname,li.disabled .tmeta{color:var(--muted);opacity:.6}
 .qrbtn.primary:active{background:var(--accent);filter:brightness(.93);transform:scale(.985)}
 
 #lfields{display:flex;flex-direction:column;gap:9px}
-.fld{display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center}
-.flabel{grid-column:1/-1;font-size:11.5px;color:var(--muted);overflow:hidden;
+.fld{display:flex;flex-direction:column;gap:6px}
+.flabel{font-size:11.5px;color:var(--muted);overflow:hidden;
   text-overflow:ellipsis;white-space:nowrap;letter-spacing:.2px}
-.finput{grid-column:1;width:100%;min-width:0;height:44px;background:var(--bg);color:var(--fg);
+.finput{width:100%;min-width:0;height:44px;background:var(--bg);color:var(--fg);
   border:1px solid var(--line);border-radius:11px;padding:0 12px;
   font:14px/1.2 ui-monospace,SFMono-Regular,monospace;
   transition:border-color .15s,box-shadow .15s}
 .finput::placeholder{color:var(--muted);opacity:.7}
 .finput:focus{outline:none;border-color:color-mix(in srgb,var(--accent) 70%,transparent);
   box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
-.fld .chip{grid-column:2;height:44px;padding:0 14px;display:flex;align-items:center}
 #lbtnrow{display:flex;flex-wrap:wrap;gap:8px}
 #lbtnrow .chip{flex:1;min-width:120px}
 #lbtnrow:empty{display:none}
 #lfields:empty::before{content:"检测到登录框后，这里会出现输入框";
   font-size:12px;color:var(--muted);padding:2px 0}
+
+.lagree{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;
+  font-size:12px;color:var(--muted);line-height:1.5}
+.lagree[hidden]{display:none}
+.lagree a{color:var(--accent);text-decoration:none}
+.lagreebox{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.lagreebox input{width:18px;height:18px;accent-color:var(--accent);flex:none}
+.lagreemut{flex-basis:100%;font-size:11px;opacity:.85}
+
+#lcap{display:flex;flex-direction:column;gap:8px}
+#lcap[hidden]{display:none}
+#capicons{display:block;width:100%;max-width:320px;margin:0 auto;border-radius:10px;
+  border:1px solid var(--line);background:#fff}
+#capimg{display:block;width:100%;border-radius:12px;border:1px solid var(--line);
+  touch-action:manipulation;background:var(--term)}
+#capbtns .qrbtn.primary{flex:1;min-width:120px}
+#ltapbox summary{cursor:pointer;font-size:12px;color:var(--muted);padding:2px 0}
 
 #qrwrap{display:flex;flex-direction:column;gap:9px;align-items:center;padding-top:2px}
 .lqrbox{width:min(300px,100%);background:#fff;border-radius:18px;padding:12px;
