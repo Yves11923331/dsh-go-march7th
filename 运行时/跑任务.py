@@ -27,18 +27,19 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import 登录态  # noqa: E402
 from m7a import (cloudgame, config, cdp, exitcodes, locks, paths, procs, state,  # noqa: E402
                  tasks, version, watcher, logs)
 
 P = paths.default()
 DEBUG_PORT = 9222
+LOGIN_CLOSE_TIMEOUT = 30.0
 
 QUALITY = {"standard": "0", "low": "2"}
 MODE_NAME = {"standard": "标准", "low": "低功耗"}
 
 子进程: dict[str, subprocess.Popen] = {}
 停止请求 = False
-状态已开始 = False
 
 
 class 启动失败(Exception):
@@ -77,20 +78,52 @@ def 拿锁() -> locks.RunLock:
     return locks.RunLock(P.lock).acquire()
 
 
-def 检查残留() -> None:
-    """上一位还没退干净就等一会儿，别让用户刚跑完一次就再也起不来。"""
-    hits = procs.wait_gone(procs.tagged_browser_pids, timeout=10.0, interval=0.5)
+def 检查残留(profile: Path, previous: dict, 说) -> str | None:
+    """持锁检查。只收回上次为登录保留、现在已进大厅的预热浏览器。"""
+    hits = procs.tagged_browser_pids()
+    timeout = 10.0
+    if (len(hits) == 1 and previous.get("登录预热")
+            and previous.get("码") in (exitcodes.LOGIN_REQUIRED, exitcodes.CONSENT_REQUIRED)):
+        def owner():
+            return procs.warmup_owner(hits[0], HERE / "预热.py", profile, DEBUG_PORT)
+
+        pid = owner()
+        if pid and pid == previous.get("登录预热"):
+            page = 页面状态()
+            if page.consent:
+                return "consent"
+            if page.queue:
+                raise 启动失败("当前浏览器正在排队，未关闭或重复启动。请到控制台查看画面。")
+            if page.login or not page.lobby:
+                说("== 登录页还没切到大厅，保留原浏览器，请在控制台确认登录进度 ==")
+                return "login"
+            if 停止请求:
+                raise 已停止()
+            if owner() != pid:
+                raise 启动失败("登录浏览器已变化，未关闭任何进程，请确认后重试。")
+            登录态.标记已验证("handoff", p=P)
+            说("== 登录成功，正在正常关闭登录浏览器以保存登录态 ==")
+            try:
+                os.kill(pid, signal.SIGTERM)  # 交给预热的 driver.quit()，不直接杀 Chrome
+            except ProcessLookupError:
+                pass
+            except OSError as exc:
+                raise 启动失败(f"关闭登录浏览器失败：{exc}") from exc
+            timeout = LOGIN_CLOSE_TIMEOUT
     if hits:
-        raise 启动失败("还有一个浏览器开着（云游戏会话没释放）。\n"
-                       "先把上一个关掉再来，别强杀（会丢登录态）：\n"
-                       "  kill -TERM %s" % " ".join(map(str, hits)))
+        hits = procs.wait_gone(procs.tagged_browser_pids, timeout=timeout, interval=0.5)
+    if 停止请求:
+        raise 已停止()
+    if hits:
+        raise 启动失败("还有一个浏览器开着（云游戏会话没释放）。确认不用后，"
+                       "请到面板「维护 → 关云游戏浏览器」正常关闭，再重试。")
     if not procs.port_free(DEBUG_PORT):
         raise 启动失败(f"调试端口 {DEBUG_PORT} 被别的程序占着，浏览器起不来。\n"
                        f"查是谁：ss -ltnp | grep {DEBUG_PORT}")
 
 
 def 页面状态() -> cloudgame.PageState:
-    sess = cdp.connect()
+    sess = cdp.connect(ports=(DEBUG_PORT,))
     if sess is None:
         return cloudgame.PageState()
     try:
@@ -113,12 +146,12 @@ def 等就绪(warm: subprocess.Popen, timeout: float = 600) -> str:
         if warm.poll() is not None:
             raise 启动失败(f"预热进程退出了（退出码 {warm.returncode}），看上面的日志。")
         page = 页面状态()
+        if page.consent:
+            return "consent"
         if page.lobby:
             return "lobby"
         if page.login:
             return "login"
-        if page.consent:
-            return "consent"
         if page.queue and not queued:
             queued = True
             print("== 正在排队，等它（最多 10 分钟）==", flush=True)
@@ -178,7 +211,7 @@ def _打印扫码步骤(日志: Path, 说) -> None:
             "  1) 面板「登录 / 扫码」→ 控制台「登录」页：二维码给另一台设备扫",
             "  2) 只有一台手机：控制台「手机号登录」填手机号 → 本人勾协议 → 发送验证码 → 放大人机验证本人点 → 6 位验证码自动登录",
             "  3) 命令行备用：python3 运行时/扫码登录.py（PNG 只在本机看）",
-            "  登进去后**正常**关掉浏览器（别 kill -9），再重跑任务"):
+            "  登录成功进入大厅后直接重跑任务，脚本会正常关闭登录浏览器再启动。"):
         说(行)
     说(f"日志: {日志}")
 
@@ -259,14 +292,16 @@ def main() -> int:
     留浏览器 = "按你的要求"
     lock = 拿锁()
     rc: int | None = None
-    global 状态已开始
+    started = False
     try:
-        检查残留()
+        previous = state.read_object(P.task_state)
         P.ensure_runtime()
         P.logs.mkdir(parents=True, exist_ok=True)
         日志 = P.logs / f"{time.strftime('%m%d-%H%M')}-{task.task_id}.log"
+        if 日志.exists() and 日志.stat().st_size:
+            日志 = 日志.with_name(f"{日志.stem}-{time.time_ns()}.log")
         写开始(task, 日志, args.来源)
-        状态已开始 = True
+        started = True
 
         with open(日志, "w", encoding="utf-8") as fh:
             def 说(msg: str) -> None:
@@ -277,6 +312,23 @@ def main() -> int:
 
             说(f"== 版本 {version.describe(P.repo)} ==")
             说(f"== 功耗模式：{MODE_NAME[mode]}（画质 {quality}）==")
+            try:
+                pending = 检查残留(cfg.profile, previous, 说)
+            except 启动失败 as e:
+                说(f"[没跑起来] {e}")
+                rc = exitcodes.NOT_STARTED
+                _结束提示(日志, task.name, rc, 说)
+                return rc
+            if pending:
+                state.TaskState(P.task_state).update(登录预热=previous["登录预热"])
+            if pending == "login":
+                _打印扫码步骤(日志, 说)
+                rc = exitcodes.LOGIN_REQUIRED
+                return rc
+            if pending == "consent":
+                _打印等人步骤(日志, 说)
+                rc = exitcodes.CONSENT_REQUIRED
+                return rc
             if mode == "low":
                 说("提示：低功耗模式用标清画质省电，截图识别可能下降；任务失败可切回标准模式重试。")
             清理旧文件(cfg.shot_limit_mb)
@@ -294,13 +346,16 @@ def main() -> int:
                     保留浏览器 = True
                     留浏览器 = "协议还没人同意"
                     _打印等人步骤(日志, 说)
-                    return exitcodes.CONSENT_REQUIRED
+                    rc = exitcodes.CONSENT_REQUIRED
+                    return rc
                 if ready == "login":
                     # 这一支绝不能关浏览器，否则用户没机会扫码，每试一次白排一次队。
                     保留浏览器 = True
-                    留浏览器 = "扫码还没完成"
+                    登录态.标记待登录(p=P)
+                    state.TaskState(P.task_state).update(登录预热=warm.pid)
                     _打印扫码步骤(日志, 说)
-                    return exitcodes.LOGIN_REQUIRED
+                    rc = exitcodes.LOGIN_REQUIRED
+                    return rc
 
                 说("== 大厅已就绪，交给三月七小助手 ==")
                 env = dict(os.environ, MARCH7TH_DOCKER_STARTED="true",
@@ -323,11 +378,13 @@ def main() -> int:
             except 启动失败 as e:
                 # 预热/大厅阶段的失败：这时日志已经开着，原因要落到日志里，
                 # 不能只写 stderr——面板读的是任务日志，看不到 stderr。
-                说(f"== 没跑起来：{e} ==")
+                说(f"[没跑起来] {e}")
                 rc = exitcodes.NOT_STARTED
             finally:
                 收掉m7a()
-                if 保留浏览器:
+                if rc == exitcodes.LOGIN_REQUIRED:
+                    说("（登录浏览器已保留）")
+                elif 保留浏览器:
                     说(f"（{留浏览器}，浏览器没关；下次跑任务前先关掉它）")
                 else:
                     停止预热(warm)
@@ -340,8 +397,20 @@ def main() -> int:
             rc = rc if rc is not None else exitcodes.ERROR
             _结束提示(日志, task.name, rc, 说)
             return rc
+    except 已停止:
+        rc = exitcodes.TERMINATED
+        raise
+    except KeyboardInterrupt:
+        rc = exitcodes.INTERRUPTED
+        raise
     finally:
-        lock.release()
+        try:
+            # 先写结束再解锁，否则紧接着启动的任务可能读不到登录交接信息。
+            if started:
+                state.TaskState(P.task_state).finish(rc if rc is not None else exitcodes.ERROR,
+                                                    int(time.time()))
+        finally:
+            lock.release()
 
 
 if __name__ == "__main__":
@@ -363,7 +432,4 @@ if __name__ == "__main__":
     except Exception as e:                      # noqa: BLE001 —— 真实退出码要写回状态文件
         print(f"\n[异常] {type(e).__name__}: {e}", file=sys.stderr)
         rc = exitcodes.ERROR
-    finally:
-        if 状态已开始:
-            state.TaskState(P.task_state).finish(rc, int(time.time()))
     raise SystemExit(rc)

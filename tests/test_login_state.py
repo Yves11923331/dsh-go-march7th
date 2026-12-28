@@ -2,12 +2,13 @@
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import tests.helpers  # noqa: F401  (把 运行时/ 加入 sys.path)
 import 登录态
 from tests.helpers import make_runtime
-from m7a import paths
+from m7a import paths, state
 
 
 def make_cookie_db(path: Path, names=(), expires=()) -> Path:
@@ -99,15 +100,47 @@ class SnapshotRestoreTest(unittest.TestCase):
     def test_describe_shape(self):
         dest = self.root / "backup"
         登录态.snapshot(self.profile, dest)
-        d = 登录态.describe(self.profile, dest, verified={"at": 1234, "source": "test"})
+        d = 登录态.describe(self.profile, dest, verified={"at": 1234, "source": "test"}, p=paths.Paths(self.root))
         self.assertEqual(set(d), {
             "profile", "backup_exists", "profile_logged_in", "backup_logged_in",
-            "profile_login_expires", "backup_login_expires", "verified_at", "verified_source"})
+            "profile_login_expires", "backup_login_expires", "backup_before_login", "verified_at", "verified_source"})
         self.assertTrue(d["backup_exists"])
         self.assertIs(d["profile_logged_in"], True)
         self.assertIs(d["backup_logged_in"], True)
         self.assertEqual(d["verified_at"], 1234)
         self.assertEqual(d["verified_source"], "test")
+
+    def test_backup_changes_only_after_login_transition(self):
+        dest = self.root / "backup"
+        p = paths.Paths(self.root)
+
+        def old():
+            return 登录态.describe(self.profile, dest, p=p)["backup_before_login"]
+
+        with mock.patch.object(登录态.time, "time", return_value=1000):
+            登录态.snapshot(self.profile, dest)
+        self.assertEqual(state.read_object(dest / 登录态.SNAPSHOT_INFO), {"at": 1000})
+        登录态.标记已验证("console", p=p, now=1500)
+        登录态.标记已验证("lobby", p=p, now=2000)
+        self.assertFalse(old())
+        登录态.标记待登录(p=p, now=2001)
+        self.assertFalse(old())
+        登录态.标记已验证("console", p=p, now=2002, 最小间隔=20)
+        self.assertTrue(old())
+        with mock.patch.object(登录态.time, "time", return_value=2010):
+            登录态.snapshot(self.profile, dest)
+        登录态.标记已验证("handoff", p=p, now=2020)
+        登录态.标记已验证("console", p=p, now=3000)
+        self.assertFalse(old())
+
+    def test_legacy_or_invalid_snapshot_info_not_assumed_old(self):
+        p = paths.Paths(self.root)
+        登录态.标记已验证("qr", now=1000, p=p)
+        dest = self.root / "backup"
+        make_cookie_db(dest / "Default/Cookies", ("ltoken",))
+        self.assertFalse(登录态.describe(self.profile, dest, p=p)["backup_before_login"])
+        (dest / 登录态.SNAPSHOT_INFO).write_text("bad json")
+        self.assertFalse(登录态.describe(self.profile, dest, p=p)["backup_before_login"])
 
 
 class VerifiedMarkerTest(unittest.TestCase):

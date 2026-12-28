@@ -41,19 +41,20 @@ def 体积MB(path: Path | None, deadline: float | None = None) -> float:
     return round(total / 1024 / 1024, 1)
 
 
-def 登录信息(cfg: confmod.Config | None) -> dict:
+def 登录信息(cfg: confmod.Config | None, p: paths.Paths | None = None) -> dict:
     if cfg is None:
         return {"profile": None, "backup": None, "backup_exists": False}
     try:
         import 登录态
         with contextlib.redirect_stdout(io.StringIO()):   # 它会把警告打到 stdout，别污染 JSON
-            d = 登录态.describe(cfg.profile, cfg.backup)
+            d = 登录态.describe(cfg.profile, cfg.backup, p=p)
         return {
             "profile": d.get("profile_logged_in"),
             "backup": d.get("backup_logged_in"),
             "backup_exists": bool(d.get("backup_exists")),
             "profile_login_expires": d.get("profile_login_expires", 0),
             "backup_login_expires": d.get("backup_login_expires", 0),
+            "backup_before_login": d.get("backup_before_login", False),
             "verified_at": d.get("verified_at", 0),
             "verified_source": d.get("verified_source", ""),
         }
@@ -108,7 +109,7 @@ def 快照(p: paths.Paths | None = None) -> dict:
     probe = locks.probe(paths_.lock)
     task_state = state.read_object(paths_.task_state)
     last = 上次结果(task_state)
-    login = 登录信息(cfg)
+    login = 登录信息(cfg, paths_)
     attention = "running" if probe.running else logs.attention(tail)
     # 已登录后的“需要重新登录”是登录前的旧结果；新的页面确认要能盖住它。
     if attention == "login" and login.get("profile") is True:

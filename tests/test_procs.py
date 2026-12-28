@@ -37,6 +37,29 @@ class PageStateTest(unittest.TestCase):
 
 
 class ProcTest(unittest.TestCase):
+    def test_warmup_owner_and_browser_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script, profile = root / "预热.py", root / "profile"
+            for pid, parent, args in [
+                (11, 1, ["python3", str(script), "--profile", str(profile), "--hold"]),
+                (12, 11, ["chromedriver"]),
+                (13, 12, ["chrome", procs.BROWSER_TAG, f"--user-data-dir={profile}",
+                          "--remote-debugging-port=9222"]),
+            ]:
+                d = root / str(pid)
+                d.mkdir()
+                (d / "stat").write_text(f"{pid} (name with spaces) S {parent} 0")
+                (d / "cmdline").write_bytes("\0".join(args).encode() + b"\0")
+            self.assertEqual(procs.warmup_owner(13, script, profile, 9222, proc_root=root), 11)
+            self.assertIsNone(procs.warmup_owner(13, script, root, 9222, proc_root=root))
+            self.assertIsNone(procs.warmup_owner(13, script, profile, 9223, proc_root=root))
+            self.assertFalse(procs.browser_gone(13, proc_root=root))
+            (root / "13" / "cmdline").write_bytes(b"")
+            self.assertTrue(procs.browser_gone(13, proc_root=root))
+            self.assertTrue(procs.browser_gone(14, proc_root=root))
+            self.assertIsNone(procs.warmup_owner(13, script, profile, 9222, proc_root=root))
+
     def test_pids_matching_fake_proc(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

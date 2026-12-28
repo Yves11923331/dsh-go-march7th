@@ -257,8 +257,12 @@ def main():
 
         if args.hold:
             print("HOLD 运行中（SIGTERM 优雅退出）", flush=True)
+            # 面板手动关闭 Chrome 后，别留下预热和 chromedriver 常驻。
+            browser_pid = d.capabilities.get("goog:processID")
             while not _stop["flag"]:
                 time.sleep(1)
+                if isinstance(browser_pid, int) and procs.browser_gone(browser_pid):
+                    break
     finally:
         # 优雅退出：quit() 会让 Chrome 把 cookie 落盘
         try:

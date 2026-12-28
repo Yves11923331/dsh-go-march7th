@@ -15,7 +15,6 @@ Chrome 换版本后静默少备份两项，备份看着「成功」其实不完�
 默认 profile / 备份目录从 `m7a.paths` + `m7a.config` 取，脚本自己不再解析 YAML。
 """
 import json
-import os
 import shutil
 import sqlite3
 import sys
@@ -26,10 +25,11 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from m7a import config, paths  # noqa: E402
+from m7a import config, paths, state  # noqa: E402
 
 LOGIN_COOKIE_NAMES = ("ltuid_v2", "ltoken", "ltoken_v2", "account_mid_v2", "cookie_token")
 _CHROME_EPOCH_OFFSET = 11644473600          # 1601-01-01 → 1970-01-01 的秒数
+SNAPSHOT_INFO = ".snapshot.json"
 
 # (说明, 候选相对路径)——按顺序取第一个存在的
 KEY_ITEMS = [
@@ -85,8 +85,7 @@ def login_state(profile):
 def login_expires(profile) -> int:
     """登录 cookie 里最晚到期时间（Unix 秒）；没有/读不出来返回 0。
 
-    这里只数 cookie 名字，判断不了服务端是否还认；到期时间用来比较 profile 与备份谁更新，
-    展示「备份旧了」。
+    只用于判断本地已知的到期时间；正常续期也会改变它，不能据此判断是否重新登录。
     """
     profile = Path(profile)
     paths_db = list(_cookie_files(profile))
@@ -114,31 +113,38 @@ def login_expires(profile) -> int:
     return expires
 
 
+def _timestamp(value) -> int:
+    return value if type(value) is int and value > 0 else 0
+
+
 def 读验证(p=None) -> dict:
-    """最近一次确认「页面已登录」的时间。只存时间/来源，不存凭证。"""
-    paths_ = p or paths.default()
-    try:
-        d = json.loads(paths_.login_verified.read_text(encoding="utf-8"))
-        at = int(d.get("时间") or 0)
-        if at <= 0:
-            return {"at": 0, "source": ""}
-        return {"at": at, "source": str(d.get("来源") or "")[:40]}
-    except (OSError, TypeError, ValueError):
-        return {"at": 0, "source": ""}
+    d = state.read_object((p or paths.default()).login_verified)
+    at = _timestamp(d.get("时间"))
+    return {"at": at, "source": str(d.get("来源") or "")[:40] if at else ""}
+
+
+def 标记待登录(*, p=None, now=None):
+    """只在任务实际看到登录框时记录。重试、轮询大厅都不是新登录。"""
+    store = state.JsonStore((p or paths.default()).login_verified)
+    store.update(待登录=int(time.time() if now is None else now))
 
 
 def 标记已验证(来源="", *, 最小间隔=0, now=None, p=None) -> int:
     """记下「刚刚页面确认登录了」。最小间隔用于轮询时少写盘。"""
     paths_ = p or paths.default()
     now = int(time.time() if now is None else now)
-    old = 读验证(paths_)
-    if old["at"] and now - old["at"] < max(0, int(最小间隔)):
-        return old["at"]
-    paths_.login_verified.parent.mkdir(parents=True, exist_ok=True)
-    tmp = paths_.login_verified.with_name(paths_.login_verified.name + ".tmp")
-    tmp.write_text(json.dumps({"时间": now, "来源": str(来源)[:40]},
-                              ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, paths_.login_verified)
+    store = state.JsonStore(paths_.login_verified)
+    old = store.read()
+    at = _timestamp(old.get("时间"))
+    pending = _timestamp(old.get("待登录"))
+    # 登录框 → 大厅只记一次。用登录框出现时刻划界，避免晚到的页面确认
+    # 把用户刚做的快照算成上一次登录；普通大厅轮询只能刷新验证时间。
+    confirmed = 0 < pending <= now and 来源 in ("console", "console-cli", "handoff", "qr")
+    fresh = confirmed or 来源 == "qr"
+    if not fresh and at and 0 <= now - at < max(0, int(最小间隔)):
+        return at
+    boundary = (pending if confirmed else now) if fresh else _timestamp(old.get("登录分界"))
+    store.write({"时间": now, "来源": str(来源)[:40], "登录分界": boundary})
     return now
 
 
@@ -152,6 +158,7 @@ def snapshot(profile, dest) -> int:
     profile, dest = Path(profile), Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     count = 0
+    copied_at = 0
     for 名, 候选 in KEY_ITEMS:
         rel = next((r for r in 候选 if (profile / r).exists()), None)
         if rel is None:
@@ -166,7 +173,12 @@ def snapshot(profile, dest) -> int:
             shutil.copytree(src, dst, ignore=shutil.ignore_patterns("LOCK", "LOG", "LOG.old"))
         else:
             shutil.copy2(src, dst)
+            if 名 == "Cookies":
+                copied_at = int(time.time())
         count += 1
+    if copied_at and has_login_cookie(dest):
+        # copy2 保留源文件修改时间，不能拿 mtime 当快照时间。
+        state.write_json(dest / SNAPSHOT_INFO, {"at": copied_at}, strict=True)
     return count
 
 
@@ -194,13 +206,28 @@ def restore(profile, dest) -> int:
     return count
 
 
-def describe(profile, backup, verified=None) -> dict:
+def _snapshot_time(backup: Path) -> int:
+    info = backup / SNAPSHOT_INFO
+    if info.exists():
+        return _timestamp(state.read_object(info).get("at"))
+    # 旧版没有快照记录。仅当文件最后一次元数据变更都早于登录框时，
+    # 才有证据说它是旧备份；不把这个时间当作准确的创建时间展示。
+    try:
+        return max((int(db.stat().st_ctime) for db in _cookie_files(backup)), default=0)
+    except OSError:
+        return 0
+
+
+def describe(profile, backup, verified=None, *, p=None) -> dict:
     profile, backup = Path(profile), Path(backup)
     p_expires = login_expires(profile)
     b_expires = login_expires(backup) if backup.exists() else 0
-    v = 读验证() if verified is None else verified
+    paths_ = p or paths.default()
+    v = 读验证(paths_) if verified is None else verified
     if not isinstance(v, dict):
         v = {}
+    boundary = _timestamp(state.read_object(paths_.login_verified).get("登录分界"))
+    backup_at = _snapshot_time(backup)
     return {
         "profile": str(profile),
         "backup_exists": backup.exists(),
@@ -208,6 +235,7 @@ def describe(profile, backup, verified=None) -> dict:
         "backup_logged_in": login_state(backup) if backup.exists() else False,
         "profile_login_expires": p_expires,
         "backup_login_expires": b_expires,
+        "backup_before_login": 0 < backup_at < boundary <= time.time(),
         "verified_at": int(v.get("at") or 0),
         "verified_source": str(v.get("来源") or v.get("source") or "")[:40],
     }
@@ -223,7 +251,6 @@ def 默认位置(p: paths.Paths | None = None) -> tuple[str, str]:
 
 def main() -> int:
     import argparse
-    import json
 
     默认profile, 默认备份 = 默认位置()
     ap = argparse.ArgumentParser()

@@ -192,7 +192,7 @@ class 会话:
                 已进大厅 = False
             return {"open": False,
                     "logged_in": 已进大厅,
-                    "hint": ("已登录：回面板正常关浏览器，再点「快照登录态」。"
+                    "hint": ("已登录：可以直接跑任务。要手动快照，请先正常关浏览器。"
                              if 已进大厅 else
                              "没检测到登录框：可能已经登录，或者游戏还没打开。")}
         输入 = self.ev(ctx, """(()=>{const out=[];const els=%s;

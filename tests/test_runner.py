@@ -59,6 +59,10 @@ class ReadyTest(unittest.TestCase):
         runner.页面状态 = lambda: cloudgame.PageState(consent=True)
         self.assertEqual(runner.等就绪(Warm(), timeout=5), "consent")
 
+    def test_consent_over_lobby(self):
+        runner.页面状态 = lambda: cloudgame.PageState(lobby=True, consent=True)
+        self.assertEqual(runner.等就绪(Warm(), timeout=5), "consent")
+
     def test_warm_crash_is_reported(self):
         runner.页面状态 = lambda: cloudgame.PageState()
         with self.assertRaises(runner.启动失败) as ctx:
@@ -76,6 +80,89 @@ class ReadyTest(unittest.TestCase):
         with self.assertRaises(runner.启动失败) as ctx:
             runner.等就绪(Warm(), timeout=0.011)
         self.assertIn("分钟没出来", str(ctx.exception))
+
+
+class LoginHandoffTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.paths = paths.Paths(make_runtime(Path(tmp.name)))
+        (Path(tmp.name) / "March7thAssistant" / "main.py").touch()
+        self.store = runner.state.TaskState(self.paths.task_state)
+        self.enterContext(mock.patch.object(runner, "P", self.paths))
+        self.enterContext(mock.patch.object(runner, "停止请求", False))
+        self.enterContext(mock.patch.object(runner, "子进程", {}))
+        self.enterContext(mock.patch.object(sys, "argv", ["跑任务.py", "1"]))
+        for name in ("_装信号处理", "清理旧文件", "收掉m7a", "停止预热"):
+            self.enterContext(mock.patch.object(runner, name))
+        self.enterContext(mock.patch.object(runner.version, "describe", return_value="test"))
+        self.enterContext(mock.patch.object(runner.threading, "Thread"))
+        self.enterContext(mock.patch("builtins.print"))
+        self.kill = self.enterContext(mock.patch.object(runner.os, "kill"))
+        self.spawn = self.enterContext(mock.patch.object(runner.subprocess, "Popen"))
+        self.spawn.return_value.pid = 11
+        self.spawn.return_value.wait.return_value = 0
+        self.spawn.return_value.poll.return_value = None
+        self.page = self.enterContext(mock.patch.object(runner, "页面状态"))
+        self.hits = self.enterContext(mock.patch.object(runner.procs, "tagged_browser_pids", return_value=[13]))
+        self.owner = self.enterContext(mock.patch.object(runner.procs, "warmup_owner", return_value=11))
+        self.wait = self.enterContext(mock.patch.object(runner.procs, "wait_gone", return_value=[]))
+        self.port = self.enterContext(mock.patch.object(runner.procs, "port_free", return_value=True))
+        self.store.update(码=4, 登录预热=11, 结束=123)
+
+    def test_first_login_early_retry_then_start(self):
+        self.hits.return_value = []
+        self.page.return_value = cloudgame.PageState(login=True)
+        self.assertEqual(runner.main(), 4)
+        self.assertEqual(self.store.read()["登录预热"], 11)
+        first_log = Path(self.store.read()["日志"])
+        self.hits.return_value = [13]
+        self.assertEqual(runner.main(), 4)
+        self.kill.assert_not_called()
+        self.assertEqual(self.spawn.call_count, 1)
+        self.page.return_value = cloudgame.PageState(lobby=True)
+        self.assertEqual(runner.main(), 0)
+        self.kill.assert_called_once_with(11, runner.signal.SIGTERM)
+        self.wait.assert_called_once()
+        self.assertEqual(self.spawn.call_count, 3)
+        self.assertEqual(self.spawn.call_args.args[0][-1], "routine")
+        self.assertNotIn("登录预热", self.store.read())
+        self.assertIn("需要扫码", first_log.read_text())
+
+    def test_protected_or_loading_page_never_closed(self):
+        for page, code in [(cloudgame.PageState(), 4),
+                           (cloudgame.PageState(lobby=True, login=True), 4),
+                           (cloudgame.PageState(lobby=True, consent=True), 5)]:
+            self.page.return_value = page
+            self.assertEqual(runner.main(), code)
+            self.assertEqual(self.store.read()["码"], code)
+        self.kill.assert_not_called()
+        self.spawn.assert_not_called()
+
+    def test_unrelated_browser_not_closed_and_failure_logged(self):
+        self.owner.return_value = 99
+        self.wait.return_value = [13]
+        self.assertEqual(runner.main(), 3)
+        self.kill.assert_not_called()
+        self.spawn.assert_not_called()
+        self.page.assert_not_called()
+        self.assertEqual(runner.logs.attention(runner.logs.tail(self.store.read()["日志"])), "failed")
+
+    def test_queue_not_interrupted_even_with_lobby_text(self):
+        self.page.return_value = cloudgame.PageState(lobby=True, queue=True)
+        self.assertEqual(runner.main(), 3)
+        self.kill.assert_not_called()
+        self.spawn.assert_not_called()
+
+    def test_close_timeout_or_busy_port_blocks_restart(self):
+        self.page.return_value = cloudgame.PageState(lobby=True)
+        self.wait.return_value = [13]
+        self.assertEqual(runner.main(), 3)
+        self.kill.assert_called_once_with(11, runner.signal.SIGTERM)
+        self.hits.return_value = []
+        self.port.return_value = False
+        self.assertEqual(runner.main(), 3)
+        self.spawn.assert_not_called()
 
 
 class StartFailureTest(unittest.TestCase):

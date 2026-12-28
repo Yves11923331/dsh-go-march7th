@@ -144,7 +144,7 @@ export function 结果文案(code, w) {
 /**
  * 登录态不是「cookie 文件里有没有名字」这么简单：
  * 页面检查过（verified_at）的时间比最后一次「需要登录」（exit 4）新，才算真的登录过；
- * 登录 cookie 的到期时间比备份新，说明备份落后了。
+ * 到期时间会自动续期，只能与当前时间比较。备份是否早于本轮登录由运行时确认。
  * 只有本地有凭证但页面刚刚要过登录时，显示「登录已失效」，不再硬说已登录。
  */
 function 登录事实(snap) {
@@ -159,13 +159,12 @@ function 登录事实(snap) {
   const 失效 = 有凭证 && (登录失败未刷新 || 凭证过期)
   const 已登录 = 有凭证 && !失效
   const 重新登录 = Boolean(有凭证 && last && last.code === 4 && verifiedAt > lastAt)
-  const pExp = Number(l.profile_login_expires) || 0
   const bExp = Number(l.backup_login_expires) || 0
-  const 备份旧 = Boolean(有凭证 && l.backup === true && pExp > 0 && bExp > 0
-    && pExp > bExp + 60)
-  const 需快照 = Boolean(有凭证 && (l.backup !== true || 备份旧))
+  const 备份过期 = l.backup === true && bExp > 0 && bExp <= Math.floor(Date.now() / 1000)
+  const 备份旧 = l.backup === true && l.backup_before_login === true
+  const 需快照 = 已登录 && (l.backup === false || 备份旧 || 备份过期)
   return { 有凭证, 未登录: l.profile === false, 失效, 已登录, 重新登录,
-    备份旧, 需快照, verifiedAt, lastAt }
+    备份旧, 备份过期, 需快照, verifiedAt, lastAt }
 }
 
 export function 登录文案(snap, w) {
@@ -173,7 +172,9 @@ export function 登录文案(snap, w) {
   const f = 登录事实(snap)
   if (f.失效) return w.loginStale
   if (l.profile === true) {
-    if (l.backup !== true) return w.loggedInNoBackup
+    if (l.backup === false) return w.loggedInNoBackup
+    if (l.backup !== true) return w.loggedInUnknownBackup
+    if (f.备份过期) return w.loggedInExpiredBackup
     if (f.备份旧) return w.loggedInStaleBackup
     return w.loggedInBackup
   }
@@ -272,16 +273,17 @@ export function 状态(snap, w) {
     hintText: 建议文案(snap, { w, running, hintKind, last, 需快照, 登录失效: 事实.失效 }),
     // 没备份/备份旧了走红色提示行，不再混在灰字里：颜色能看见，点一下就去「维护」。
     backupHint: 需快照
-      ? [{ title: 事实.备份旧 ? w.backupWarnOld : w.backupWarn,
+      ? [{ title: 事实.备份过期 ? w.backupWarnExpired : 事实.备份旧 ? w.backupWarnOld : w.backupWarn,
           subtitle: w.hintSnapshot, tone: 'bad', action: 'maint' }]
       : [],
     loginText: 登录文案(snap, w),
     // 登录态用颜色说话：没登录/已失效红；备份缺失或旧了黄；其它按原来。
     loginTone: (未登录 || 事实.失效) ? 'bad'
-      : (事实.已登录 && (登录.backup !== true || 事实.备份旧)) ? 'warn'
+      : (需快照 || 登录.backup !== true) ? 'warn'
         : (登录.profile === true ? '' : 'warn'),
     storageText: 存储文案(snap, w),
-    backupText: 登录.backup_exists ? (事实.备份旧 ? w.backupOld : w.backupOk) : w.backupNone,
+    backupText: 登录.backup === false ? w.backupNone : 登录.backup !== true ? w.unknown
+      : 事实.备份过期 ? w.backupExpired : 事实.备份旧 ? w.backupOld : w.backupOk,
     logName: snap?.log?.name ?? '',
   }
 }

@@ -161,11 +161,22 @@ test('登录 cookie 已过期：即使没有新任务，也提示重新登录', 
   assert.equal(s.loginText, w.loginStale)
 })
 
-test('备份旧了：明确提示再快照', () => {
+test('正常续期不会把已备份误判为旧，包括相差 135 秒和多日', () => {
+  const t = 秒(365 * 86400)
+  for (const gap of [60, 61, 135, 86400, 65 * 86400]) {
+    const s = 状态(快照({ login: { profile: true, backup: true, backup_exists: true,
+      profile_login_expires: t, backup_login_expires: t - gap } }), w)
+    assert.equal(s.loginText, w.loggedInBackup)
+    assert.equal(s.backupText, w.backupOk)
+    assert.deepEqual(s.backupHint, [])
+  }
+})
+
+test('已确认重新登录，早于这次登录的备份即使到期时间相同也提示快照', () => {
+  const t = 秒(365 * 86400)
   const snap = 快照({
     login: { profile: true, backup: true, backup_exists: true,
-      profile_login_expires: 秒(3600 * 24 * 365),
-      backup_login_expires: 秒(3600 * 24 * 300) },
+      profile_login_expires: t, backup_login_expires: t, backup_before_login: true },
   })
   const s = 状态(snap, w)
   assert.equal(s.loginText, w.loggedInStaleBackup)
@@ -173,6 +184,20 @@ test('备份旧了：明确提示再快照', () => {
   assert.equal(s.backupText, w.backupOld)
   assert.equal(s.backupHint.length, 1)
   assert.equal(s.backupHint[0].title, w.backupWarnOld)
+})
+
+test('过期、读不出、空备份分别提示；登录失效时不建议覆盖备份', () => {
+  const login = { profile: true, backup: true, backup_exists: true, backup_login_expires: 秒(-1) }
+  const expired = 状态(快照({ login }), w)
+  assert.equal(expired.loginText, w.loggedInExpiredBackup)
+  assert.equal(expired.backupText, w.backupExpired)
+  assert.equal(expired.backupHint[0].title, w.backupWarnExpired)
+  const unknown = 状态(快照({ login: { ...login, backup: null } }), w)
+  assert.equal(unknown.loginText, w.loggedInUnknownBackup)
+  assert.equal(unknown.backupText, w.unknown)
+  assert.deepEqual(unknown.backupHint, [])
+  assert.equal(状态(快照({ login: { ...login, backup: false } }), w).backupText, w.backupNone)
+  assert.deepEqual(状态(快照({ login, last: { code: 4, at: 秒() } }), w).backupHint, [])
 })
 
 test('备份跟上最新登录后不再提示旧备份', () => {

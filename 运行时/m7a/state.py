@@ -91,8 +91,11 @@ class TaskState(JsonStore):
 
     def begin(self, *, no: int | None, name: str, task_id: str, pid: int,
               started: int, source: str, log: str, argv: list[str]) -> dict[str, Any]:
-        return self.update(号=no, 名=name, id=task_id, pid=pid, 开始=started,
-                           来源=source, 日志=log, 参数=list(argv))
+        # 新任务不能继承上一轮的结束时间、退出码或登录预热进程。
+        data = dict(号=no, 名=name, id=task_id, pid=pid, 开始=started,
+                    来源=source, 日志=log, 参数=list(argv))
+        self.write(data)
+        return data
 
     def finish(self, code: int | None, at: int) -> dict[str, Any]:
         return self.update(结束=at, 码=code)

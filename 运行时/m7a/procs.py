@@ -44,6 +44,44 @@ def tagged_browser_pids(*, proc_root: str | Path = "/proc") -> list[int]:
     return pids_matching(BROWSER_TAG, proc_root=proc_root)
 
 
+def browser_gone(pid: int, *, proc_root: str | Path = "/proc") -> bool:
+    """Chrome 退出后可能仍是驱动的僵尸子进程：目录还在，cmdline 已空。"""
+    try:
+        args = (Path(proc_root) / str(pid) / "cmdline").read_bytes().split(b"\0")
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False  # 读不出来不是退出证据
+    return BROWSER_TAG.encode() not in args
+
+
+def warmup_owner(browser: int, script: Path, profile: Path, port: int, *,
+                 proc_root: str | Path = "/proc") -> int | None:
+    """只认本仓库的 预热.py --hold → chromedriver → 指定 profile 的浏览器。"""
+    root = Path(proc_root)
+
+    def parent(pid: int) -> int:
+        stat = (root / str(pid) / "stat").read_bytes()
+        return int(stat.rsplit(b") ", 1)[1].split()[1])
+
+    def argv(pid: int) -> list[str]:
+        return os.fsdecode((root / str(pid) / "cmdline").read_bytes()).split("\0")
+
+    try:
+        args = argv(browser)
+        if not {BROWSER_TAG, f"--user-data-dir={profile.absolute()}",
+                f"--remote-debugging-port={port}"}.issubset(args):
+            return None
+        owner = parent(parent(browser))
+        warm = argv(owner)
+        if (owner > 1 and warm[1] == str(script) and "--hold" in warm
+                and warm[warm.index("--profile") + 1] == str(profile)):
+            return owner
+    except (OSError, IndexError, ValueError):
+        pass  # 进程已退出或读不到，不能猜 PID
+    return None
+
+
 def port_free(port: int, host: str = "127.0.0.1") -> bool:
     """能不能 bind。
 

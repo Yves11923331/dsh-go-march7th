@@ -172,7 +172,7 @@ async function pollLogin(){
   st.dataset.state = s.open ? 'ready' : 'idle';
   if(!s.open){
     const 刚才有 = 曾见登录框;
-    曾见登录框=false; 上次步骤=''; 输入元素=[]; 登录态=null;
+    上次步骤=''; 输入元素=[]; 登录态=null;
     hideQr();
     st.textContent = s.error || s.hint || '没检测到登录框。';
     document.getElementById('lfields').innerHTML='';
@@ -182,8 +182,12 @@ async function pollLogin(){
     document.getElementById('lagreerow').hidden=true;
     隐藏验证();
     if(tapOn) toggleTap(false);
-    if(刚才有 && !s.error)
-      setLoginMsg('已登录成功。先回面板「维护 → 关云游戏浏览器」正常退出（让 cookie 落盘），再点「快照登录态」，然后跑任务。','ok');
+    if(刚才有 && s.logged_in){
+      曾见登录框=false;
+      setLoginMsg('已登录成功，可以直接开始任务。不跑任务时请在面板「维护」里关云游戏浏览器。','ok');
+    }else if(刚才有){
+      setLoginMsg(s.error || '正在等待大厅确认登录…');
+    }
     return;
   }
   曾见登录框=true;
