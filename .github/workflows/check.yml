@@ -29,6 +29,12 @@ jobs:
         with:
           node-version: "22"
 
+      - name: 安装截图测试依赖（版本跟随依赖清单）
+        run: |
+          pillow=$(awk '$1 == "-" && $2 ~ /^Pillow==[0-9.]+$/ {print $2}' 依赖清单.yaml)
+          test -n "$pillow"
+          python -m pip install --only-binary=:all: "$pillow"
+
       - name: 全量检查
         run: bash 检查.sh
 
